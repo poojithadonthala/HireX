@@ -1,6 +1,7 @@
 import json
 from io import BytesIO
 import unittest
+from unittest.mock import patch
 
 from fastapi import HTTPException, UploadFile
 from starlette.datastructures import Headers
@@ -9,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app import main
-from app.database import Base, User, Job, Application, ATSResult
+from app.database import Base, User, Job, Application, Resume, ATSResult
 
 
 class AccountAndAdminApiTests(unittest.TestCase):
@@ -41,13 +42,17 @@ class AccountAndAdminApiTests(unittest.TestCase):
 
     def test_public_registration_always_creates_student_with_profile_fields(self):
         payload = main.Registration(name="A Student", email="a.student@example.com", password="SecurePassword1!", department="ECE", register_number="ECE-1001", role="admin")
-        response = main.register(payload, self.db)
+        with patch.object(main, "smtp_configured", return_value=True), patch.object(main, "send_auth_email"):
+            response = main.register(payload, self.db)
         student = self.db.query(User).filter_by(email="a.student@example.com").one()
         self.assertEqual(student.role, "student")
         self.assertEqual(student.department, "ECE")
         self.assertEqual(student.register_number, "ECE-1001")
-        self.assertNotIn("password", response["user"])
-        self.assertNotIn("password_hash", response["user"])
+        self.assertFalse(student.email_verified)
+        self.assertTrue(response["verification_required"])
+        self.assertNotIn("access_token", response)
+        self.assertNotIn("password", response)
+        self.assertNotIn("password_hash", response)
 
     def test_student_profile_change_and_password_change(self):
         student = User(name="A Student", email="student@example.test", password_hash=main.hash_password("CurrentPassword1!"), role="student", department="CSE", register_number="CSE-001")
@@ -85,7 +90,14 @@ class AccountAndAdminApiTests(unittest.TestCase):
         self.db.add_all([student, job]); self.db.commit()
         application = Application(student_id=student.id, job_id=job.id)
         self.db.add(application); self.db.commit()
-        details = {"scores": {"required": 80, "optional": 60, "semantic_relevance": 70, "experience": 50, "projects": 75, "certifications": 0, "resume_quality": 60, "technical_expression": 70}}
+        resume = Resume(student_id=student.id, application_id=application.id, filename="synthetic.txt", file_path="/synthetic/not-a-real-file.txt", extracted_text="Synthetic Python resume.")
+        self.db.add(resume); self.db.commit()
+        self.db.refresh(application)
+        details = {
+            "scores": {"required": 80, "optional": 60, "semantic_relevance": 70, "experience": 50, "projects": 75, "certifications": 0, "resume_quality": 60, "technical_expression": 70},
+            "job_context": {**main._job_criteria_snapshot(job), "criteria_hash": main._job_criteria_hash(job)},
+            "resume_fingerprint": main._resume_fingerprint(application),
+        }
         self.db.add(ATSResult(application_id=application.id, overall_score=74, details=json.dumps(details), qualification_status="QUALIFIED")); self.db.commit()
         rows = main.candidates(self.db, self.admin, department="CSE", register_number="200", search=None, job_id=job.id, status="QUALIFIED", min_score=70, max_score=80, date_from=None, date_to=None, limit=25, offset=0)
         self.assertEqual(rows["total"], 1)

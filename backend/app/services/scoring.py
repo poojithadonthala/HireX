@@ -2264,6 +2264,40 @@ def extract_percentage(
     return None
 
 
+def extract_degree_result(text: str) -> dict[str, Any]:
+    percentage = extract_percentage(
+        text,
+        [
+            r"(?:b\.?tech|bachelor|degree|b\.?e\.?|graduation)[^\d\n]{0,60}(\d+(?:\.\d+)?)\s*%",
+            r"(\d+(?:\.\d+)?)\s*%\s*(?:[-,;:]\s*)?(?:b\.?tech|bachelor|degree|b\.?e\.?|graduation)",
+        ],
+    )
+    if percentage is not None:
+        return {"value": percentage, "unit": "percentage", "scale": 100.0, "scale_assumed": False}
+
+    match = re.search(
+        r"\b(?:cgpa|gpa|grade\s*points?(?:\s*average)?)\b\s*[:=\-]?\s*"
+        r"(\d+(?:\.\d+)?)\s*(?:(?:/|out\s+of)\s*(\d+(?:\.\d+)?))?",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return {"value": None, "unit": None, "scale": None, "scale_assumed": False}
+
+    value = float(match.group(1))
+    explicit_scale = float(match.group(2)) if match.group(2) else None
+    # Infer a common scale only when the resume omitted the denominator.
+    scale = explicit_scale or (4.0 if value <= 4.0 else 10.0)
+    if value < 0 or scale <= 0 or value > scale:
+        return {"value": None, "unit": None, "scale": None, "scale_assumed": False}
+    return {
+        "value": value,
+        "unit": "grade_points",
+        "scale": scale,
+        "scale_assumed": explicit_scale is None,
+    }
+
+
 def education_eligibility(
     sections: dict[str, str],
 ) -> dict[str, Any]:
@@ -2281,6 +2315,10 @@ def education_eligibility(
             "10th": None,
             "12th_or_intermediate": None,
             "degree": None,
+            "degree_unit": None,
+            "degree_scale": None,
+            "degree_minimum_grade_points": None,
+            "degree_scale_assumed": False,
             "checked_levels": [],
             "reason": (
                 "Education section was not detected."
@@ -2307,17 +2345,8 @@ def education_eligibility(
         ],
     )
 
-    degree = extract_percentage(
-        education_text,
-        [
-            r"(?:b\.?tech|bachelor|degree|b\.?e\.?|graduation)"
-            r"[^\d]{0,60}(\d+(?:\.\d+)?)\s*%",
-            r"(?:b\.?tech|bachelor|degree|b\.?e\.?|graduation)"
-            r"[^\d]{0,60}"
-            r"(?:cgpa|gpa)[^\d]{0,10}"
-            r"(\d+(?:\.\d+)?)",
-        ],
-    )
+    degree_result = extract_degree_result(education_text)
+    degree = degree_result["value"]
 
     values = {
         "10th": tenth,
@@ -2338,30 +2367,41 @@ def education_eligibility(
             "threshold": EDUCATION_THRESHOLD,
             **values,
             "checked_levels": [],
-            "reason": (
-                "Academic percentages were not detected."
-            ),
+            "degree_unit": degree_result["unit"],
+            "degree_scale": degree_result["scale"],
+            "degree_minimum_grade_points": None,
+            "degree_scale_assumed": degree_result["scale_assumed"],
+            "reason": "Academic results were not detected in a comparable format.",
         }
 
-    failed = [
-        key
-        for key, value in available.items()
-        if value < EDUCATION_THRESHOLD
-    ]
+    failed = []
+    if tenth is not None and tenth < EDUCATION_THRESHOLD:
+        failed.append("10th")
+    if intermediate is not None and intermediate < EDUCATION_THRESHOLD:
+        failed.append("12th_or_intermediate")
+    degree_minimum = None
+    if degree is not None:
+        if degree_result["unit"] == "grade_points":
+            degree_minimum = round(EDUCATION_THRESHOLD * degree_result["scale"] / 100, 2)
+        else:
+            degree_minimum = EDUCATION_THRESHOLD
+        if degree < degree_minimum:
+            failed.append("degree")
 
     if failed:
         status = "Not Qualified"
         eligible = False
         reason = (
-            "One or more available academic percentages are "
-            f"below the {EDUCATION_THRESHOLD}% requirement."
+            "One or more available academic results are below the "
+            f"{EDUCATION_THRESHOLD}% requirement. Grade-point results are compared "
+            "with the equivalent cutoff on their stated or inferred scale."
         )
     else:
         status = "Qualified"
         eligible = True
         reason = (
-            "All available required academic percentages meet "
-            f"the {EDUCATION_THRESHOLD}% threshold."
+            "All available academic results meet the requirement. "
+            "Degree grade points are compared with the equivalent cutoff on their scale."
         )
 
     return {
@@ -2369,6 +2409,10 @@ def education_eligibility(
         "eligible": eligible,
         "threshold": EDUCATION_THRESHOLD,
         **values,
+        "degree_unit": degree_result["unit"],
+        "degree_scale": degree_result["scale"],
+        "degree_minimum_grade_points": degree_minimum if degree_result["unit"] == "grade_points" else None,
+        "degree_scale_assumed": degree_result["scale_assumed"],
         "checked_levels": list(available.keys()),
         "reason": reason,
     }
@@ -2564,9 +2608,7 @@ def build_recommendations(
             {
                 "category": "Medium Priority",
                 "recommendation": (
-                    "Rewrite project and experience bullets using "
-                    "Action + Technical Method + Purpose + Result. "
-                    "For example: 'Developed X using Y to achieve Z.'"
+                    "Choose a relevant project or experience bullet. State your action, the tool or method you used, and the purpose. Add a measured outcome only when you can verify it."
                 ),
             }
         )
@@ -2625,11 +2667,9 @@ def build_corrections(
                     {
                         "section": label,
                         "original": sentence,
-                        "suggestion": (
-                            "Start with a clear action such as "
-                            "Developed, Implemented, Designed, "
-                            "Analyzed, Automated or Optimized."
-                        ),
+                        "issue": "No clear action verb",
+                        "suggestion": "Lead with what you personally did. Name the action, the work, and the tool or method used.",
+                        "template": "[Action verb] [what you did] using [tool or method] to [purpose].",
                     }
                 )
 
@@ -2638,12 +2678,9 @@ def build_corrections(
                     {
                         "section": label,
                         "original": sentence,
-                        "suggestion": (
-                            "Where applicable, add a measurable "
-                            "result such as accuracy, performance "
-                            "improvement, users, records processed "
-                            "or response time."
-                        ),
+                        "issue": "Outcome is not quantified",
+                        "suggestion": "Add a verified result when you have one, such as accuracy, time saved, users supported, or records processed. Do not estimate a metric.",
+                        "template": "[Action] [what you did] using [tool or method], achieving [verified result].",
                     }
                 )
 
@@ -2845,17 +2882,11 @@ def analyze(
     # QUALIFICATION
     # --------------------------------------------------------
 
-    minimum_score = int(
-        getattr(
-            job,
-            "minimum_score",
-            60,
-        )
-        or 60
-    )
+    configured_minimum = getattr(job, "minimum_score", 60)
+    minimum_score = 60 if configured_minimum is None else int(configured_minimum)
 
     all_required_supported = all(
-        item["matched"]
+        item.get("exact_match", False)
         for item in required_results
     )
 

@@ -1,54 +1,184 @@
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_
-from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.exc import IntegrityError
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from pathlib import Path
+from dotenv import load_dotenv
 from datetime import datetime, date, time, timedelta
 from uuid import uuid4
-import json, re, io, os
+from email.message import EmailMessage
+from urllib.parse import urlencode, quote
+from urllib.request import Request as UrlRequest, urlopen
+from jose import jwt, JWTError
+import base64, hashlib, hmac, json, re, io, os, secrets, smtplib, ssl
 import textwrap
-from .database import Base, engine, get_db, migrate_schema, User, Job, Application, Resume, ATSResult
-from .auth import hash_password, verify_password, token_for, current_user, require_admin
-from .services.scoring import analyze
 
-Base.metadata.create_all(engine)
-migrate_schema()
-app=FastAPI(title='HireX ATS API', version='1.0.0')
-app.add_middleware(CORSMiddleware, allow_origins=['http://localhost:5173'], allow_credentials=True, allow_methods=['*'], allow_headers=['*'])
+# Load backend/.env before importing modules that capture configuration during
+# import (notably auth.py, which reads HIREX_SECRET at module initialization).
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+
+from .database import get_db, User, Job, Application, Resume, ATSResult, PasswordResetCode, EmailVerificationCode, OAuthLoginState
+from .auth import hash_password, verify_password, token_for, current_user, require_admin
+from .auth_protection import auth_rate_limit
+from .config import validate_runtime_config
+from .services.scoring import analyze
+from .assessment_api import router as assessment_router
+from .interview_api import router as interview_router
+
+RUNTIME_ENV=validate_runtime_config()
+app=FastAPI(title='HireX ATS API', version='1.0.0', docs_url=None if RUNTIME_ENV=='production' else '/docs', redoc_url=None if RUNTIME_ENV=='production' else '/redoc', openapi_url=None if RUNTIME_ENV=='production' else '/openapi.json')
+default_cors_origins=['http://localhost:5173','http://127.0.0.1:5173','http://localhost:5174','http://127.0.0.1:5174']
+cors_origins=[origin.strip().rstrip('/') for origin in os.getenv('HIREX_CORS_ORIGINS', ','.join(default_cors_origins)).split(',') if origin.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_credentials=False, allow_methods=['*'], allow_headers=['*'])
+app.include_router(assessment_router)
+app.include_router(interview_router)
 UPLOADS=Path(__file__).resolve().parents[1]/'uploads'; UPLOADS.mkdir(exist_ok=True)
-class Registration(BaseModel): name:str=Field(min_length=2,max_length=120); email:EmailStr; password:str=Field(min_length=8,max_length=128); department:str=Field(min_length=1,max_length=120); register_number:str=Field(min_length=1,max_length=80)
+class Registration(BaseModel):
+    name:str=Field(min_length=2,max_length=120); email:EmailStr; password:str=Field(min_length=8,max_length=128); department:str=Field(min_length=1,max_length=120); register_number:str=Field(min_length=1,max_length=80)
+    date_of_birth:date|None=None; academic_year:str|None=Field(default=None,max_length=40); study_level:str|None=Field(default=None,max_length=20); branch:str|None=Field(default=None,max_length=120); department_description:str|None=Field(default=None,max_length=2000); about:str|None=Field(default=None,max_length=2000); address:str|None=Field(default=None,max_length=1000); section:str|None=Field(default=None,max_length=40); institution:str|None=Field(default=None,max_length=180); additional_email:EmailStr|None=None; phone_number:str|None=Field(default=None,max_length=40); gender:str|None=Field(default=None,max_length=40); guardian_name:str|None=Field(default=None,max_length=160)
+    @field_validator('date_of_birth','additional_email',mode='before')
+    @classmethod
+    def blank_optional_values(cls,value): return None if value=='' else value
 class JobInput(BaseModel): title:str; description:str; minimum_score:int=Field(ge=0,le=100); required_skills:list[str]; optional_skills:list[str]=[]; active:bool=True
 class Login(BaseModel): email:EmailStr; password:str
-class ProfileInput(BaseModel): name:str=Field(min_length=2,max_length=120); department:str|None=Field(default=None,max_length=120); register_number:str|None=Field(default=None,max_length=80)
+class ProfileInput(BaseModel):
+    name:str=Field(min_length=2,max_length=120); department:str|None=Field(default=None,max_length=120); register_number:str|None=Field(default=None,max_length=80)
+    date_of_birth:date|None=None; academic_year:str|None=Field(default=None,max_length=40); study_level:str|None=Field(default=None,max_length=20); branch:str|None=Field(default=None,max_length=120); department_description:str|None=Field(default=None,max_length=2000); about:str|None=Field(default=None,max_length=2000); address:str|None=Field(default=None,max_length=1000); section:str|None=Field(default=None,max_length=40); institution:str|None=Field(default=None,max_length=180); additional_email:EmailStr|None=None; phone_number:str|None=Field(default=None,max_length=40); gender:str|None=Field(default=None,max_length=40); guardian_name:str|None=Field(default=None,max_length=160)
+    @field_validator('date_of_birth','additional_email',mode='before')
+    @classmethod
+    def blank_optional_values(cls,value): return None if value=='' else value
 class PasswordInput(BaseModel): current_password:str; new_password:str=Field(min_length=8,max_length=128); confirm_password:str
+class PasswordResetRequest(BaseModel): email:EmailStr
+class PasswordResetConfirm(BaseModel): email:EmailStr; otp:str=Field(min_length=6,max_length=6,pattern=r'^\d{6}$'); new_password:str=Field(min_length=8,max_length=128); confirm_password:str
+class EmailVerificationConfirm(BaseModel): email:EmailStr; otp:str=Field(min_length=6,max_length=6,pattern=r'^\d{6}$')
+class GoogleCodeExchange(BaseModel): code:str=Field(min_length=20,max_length=256)
 
-def user_json(u): return {'id':u.id,'name':u.name,'email':u.email,'role':u.role,'department':u.department,'register_number':u.register_number,'photo_url':f'/api/profile/photo?v={Path(u.profile_photo).name}' if u.profile_photo else None}
+def user_json(u,include_private=False):
+    result={'id':u.id,'name':u.name,'email':u.email,'role':u.role,'admin_type':u.admin_type,'department':u.department,'register_number':u.register_number,'photo_url':f'/api/profile/photo?v={Path(u.profile_photo).name}' if u.profile_photo else None}
+    if include_private:
+        result.update({key:getattr(u,key) for key in ('date_of_birth','academic_year','study_level','branch','department_description','about','address','section','institution','additional_email','phone_number','gender','guardian_name')})
+    return result
 def job_json(j): return {'id':j.id,'title':j.title,'description':j.description,'minimum_score':j.minimum_score,'required_skills':j.required_skills.splitlines(),'optional_skills':j.optional_skills.splitlines(),'active':j.active,'created_at':j.created_at.isoformat()}
-def app_json(a): return {'id':a.id,'student_id':a.student_id,'student_name':a.student.name,'student_email':a.student.email,'department':a.student.department,'register_number':a.student.register_number,'photo_url':'/api/profile/photo' if a.student.profile_photo else None,'job_id':a.job_id,'job_title':a.job.title,'status':a.status,'current_stage':a.current_stage,'created_at':a.created_at.isoformat(),'score':a.result.overall_score if a.result else None,'qualification_status':a.result.qualification_status if a.result else 'Pending','has_resume':bool(a.resume),'assessment_at':a.result.created_at.isoformat() if a.result else None}
+def _job_criteria_snapshot(job):
+    return {
+        'title':job.title or '',
+        'description':job.description or '',
+        'minimum_score':60 if job.minimum_score is None else int(job.minimum_score),
+        'required_skills':[value.strip() for value in (job.required_skills or '').splitlines() if value.strip()],
+        'preferred_skills':[value.strip() for value in (job.optional_skills or '').splitlines() if value.strip()],
+    }
+def _job_criteria_hash(job):
+    payload=json.dumps(_job_criteria_snapshot(job),ensure_ascii=False,sort_keys=True,separators=(',',':'))
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
+def _resume_fingerprint(application):
+    text=application.resume.extracted_text if application.resume else None
+    return hashlib.sha256((text or '').encode('utf-8')).hexdigest() if text is not None else None
+def _analysis_details(application):
+    details=json.loads(application.result.details)
+    context=details.get('job_context') or {}
+    stale=(not context.get('criteria_hash') or context.get('criteria_hash')!=_job_criteria_hash(application.job)
+           or not details.get('resume_fingerprint') or details.get('resume_fingerprint')!=_resume_fingerprint(application))
+    details['is_stale']=bool(stale)
+    if stale:
+        details['analyzed_qualification_status']=details.get('qualification_status',application.result.qualification_status)
+        details['qualification_status']='STALE'
+        details['stale_reason']='The job criteria or resume changed after this analysis. Run the analysis again to refresh it.'
+    else:
+        details['analyzed_qualification_status']=details.get('qualification_status',application.result.qualification_status)
+    return details
+def app_json(a):
+    details=_analysis_details(a) if a.result else None
+    stale=bool(details and details['is_stale'])
+    return {'id':a.id,'student_id':a.student_id,'student_name':a.student.name,'student_email':a.student.email,'department':a.student.department,'register_number':a.student.register_number,'photo_url':'/api/profile/photo' if a.student.profile_photo else None,'job_id':a.job_id,'job_title':a.job.title,'analysis_job_title':(details or {}).get('job_context',{}).get('title',a.job.title),'status':'Reanalysis Required' if stale else a.status,'current_stage':'ATS Reanalysis Required' if stale else a.current_stage,'created_at':a.created_at.isoformat(),'score':None if stale else (a.result.overall_score if a.result else None),'historical_score':a.result.overall_score if stale else None,'qualification_status':'STALE' if stale else (a.result.qualification_status if a.result else 'Pending'),'analysis_stale':stale,'has_resume':bool(a.resume),'assessment_at':a.result.created_at.isoformat() if a.result else None}
 @app.get('/api/health')
+@app.get('/health')
 def health(): return {'status':'ok'}
-@app.post('/api/auth/register')
+@app.post('/api/auth/register', dependencies=[Depends(auth_rate_limit('register',ip_limit=5,window_seconds=3600))])
 def register(data:Registration,db:Session=Depends(get_db)):
-    if db.query(User).filter_by(email=data.email.lower()).first(): raise HTTPException(409,'An account with this email already exists.')
+    email=str(data.email).strip().casefold()
+    email_exists=db.query(User).filter(func.lower(User.email)==email).first() is not None
     name=data.name.strip(); department=data.department.strip()
     register_number=data.register_number.strip()
     if len(name)<2: raise HTTPException(422,'Full name is required.')
     if not department: raise HTTPException(422,'Department is required.')
     if not register_number: raise HTTPException(422,'Register number is required.')
     if db.query(User).filter(User.role=='student',func.lower(User.register_number)==register_number.lower()).first(): raise HTTPException(409,'That register number is already in use.')
-    u=User(name=name,email=data.email.lower(),password_hash=hash_password(data.password),role='student',department=department,register_number=register_number); db.add(u); db.commit(); db.refresh(u)
-    return {'access_token':token_for(u),'token_type':'bearer','user':user_json(u)}
-@app.post('/api/auth/login')
+    if data.date_of_birth and data.date_of_birth>=date.today(): raise HTTPException(422,'Date of birth must be in the past.')
+    phone=(data.phone_number or '').strip()
+    if phone and not re.fullmatch(r'[+()\d .-]{7,40}',phone): raise HTTPException(422,'Enter a valid phone number.')
+    fields=('date_of_birth','academic_year','study_level','branch','department_description','about','address','section','institution','phone_number','gender','guardian_name')
+    if data.academic_year and not re.fullmatch(r'\d{4}-\d{4}',data.academic_year.strip()): raise HTTPException(422,'Academic year must use the format 2023-2027.')
+    if data.study_level and data.study_level not in {'UG','PG'}: raise HTTPException(422,'Choose UG or PG for study level.')
+    if email_exists: return {'message':'If an account can be created, verification instructions will be sent.','email':email,'verification_required':True}
+    values={key:(getattr(data,key).strip() if isinstance(getattr(data,key),str) else getattr(data,key)) for key in fields}
+    values['additional_email']=str(data.additional_email).strip().casefold() if data.additional_email else None
+    u=User(name=name,email=email,password_hash=hash_password(data.password),role='student',email_verified=False,department=department,register_number=register_number,**values); db.add(u)
+    try: db.commit()
+    except IntegrityError:
+        db.rollback(); return {'message':'If an account can be created, verification instructions will be sent.','email':email,'verification_required':True}
+    db.refresh(u)
+    code=create_email_verification(db,email)
+    try: delivery=deliver_auth_code(email,code,'Verify your HireX email','Your HireX email verification code is {code}. It expires in 10 minutes. If you did not create this account, you can ignore this message.')
+    except HTTPException:
+        db.delete(u); db.query(EmailVerificationCode).filter_by(email=email).delete(synchronize_session=False); db.commit(); raise
+    except Exception:
+        db.delete(u); db.query(EmailVerificationCode).filter_by(email=email).delete(synchronize_session=False); db.commit()
+        return {'message':'If an account can be created, verification instructions will be sent.','email':email,'verification_required':True}
+    message='A verification code was sent to your email. Enter it below to continue.' if delivery['delivered'] else 'Email delivery is not configured in local development. Use the verification code shown below.'
+    result={'message':message,'email':email,'verification_required':True}
+    if delivery['dev_code']: result['dev_code']=delivery['dev_code']
+    return result
+
+@app.post('/api/auth/verify-email', dependencies=[Depends(auth_rate_limit('verify-email',ip_limit=20,window_seconds=900,account_limit=8))])
+def verify_email(data:EmailVerificationConfirm,db:Session=Depends(get_db)):
+    email=str(data.email).strip().casefold(); record=db.query(EmailVerificationCode).filter_by(email=email).first()
+    if not record or record.expires_at<=datetime.utcnow() or record.attempts>=5:
+        if record: db.delete(record); db.commit()
+        raise HTTPException(400,'The code is invalid or expired. Request a new code.')
+    if not hmac.compare_digest(record.code_hash,email_verification_hash(email,data.otp)):
+        record.attempts+=1; db.commit()
+        raise HTTPException(400,'The code is invalid or expired. Request a new code.')
+    user=db.query(User).filter(func.lower(User.email)==email).first()
+    if not user: db.delete(record); db.commit(); raise HTTPException(400,'The code is invalid or expired. Request a new code.')
+    user.email_verified=True; db.delete(record); db.commit(); db.refresh(user)
+    return {'access_token':token_for(user),'token_type':'bearer','user':user_json(user,include_private=True)}
+
+@app.post('/api/auth/verify-email/resend', dependencies=[Depends(auth_rate_limit('verify-resend',ip_limit=10,window_seconds=3600,account_limit=4))])
+def resend_email_verification(data:PasswordResetRequest,db:Session=Depends(get_db)):
+    email=str(data.email).strip().casefold(); now=datetime.utcnow()
+    record=db.query(EmailVerificationCode).filter_by(email=email).first()
+    if record and record.created_at>now-timedelta(seconds=60):
+        return {'message':'If the account requires verification, a new code will be sent when the resend delay has passed.'}
+    user=db.query(User).filter(func.lower(User.email)==email).first()
+    if user and not user.email_verified:
+        if record: db.delete(record); db.commit()
+        code=create_email_verification(db,email)
+        try: delivery=deliver_auth_code(email,code,'Verify your HireX email','Your HireX email verification code is {code}. It expires in 10 minutes. If you did not request this code, you can ignore this message.')
+        except HTTPException:
+            db.query(EmailVerificationCode).filter_by(email=email).delete(synchronize_session=False); db.commit(); raise
+        except Exception:
+            return {'message':'If the account requires verification and mail is available, instructions will be sent.'}
+        message='A new verification code was sent to your email.' if delivery['delivered'] else 'Email delivery is not configured in local development. Use the verification code shown below.'
+        result={'message':message}
+        if delivery['dev_code']: result['dev_code']=delivery['dev_code']
+        return result
+    return {'message':'If the account requires verification, a new code has been sent.'}
+@app.post('/api/auth/login', dependencies=[Depends(auth_rate_limit('login',ip_limit=30,window_seconds=900,account_limit=10))])
 def login(data:Login,db:Session=Depends(get_db)):
-    u=db.query(User).filter_by(email=data.email.lower()).first()
-    if not u or not verify_password(data.password,u.password_hash): raise HTTPException(401,'Incorrect email or password.')
-    return {'access_token':token_for(u),'token_type':'bearer','user':user_json(u)}
+    u=db.query(User).filter(func.lower(User.email)==str(data.email).strip().casefold()).first()
+    if not u or not verify_password(data.password,u.password_hash) or not u.email_verified: raise HTTPException(401,'Incorrect email or password, or account verification is incomplete.')
+    return {'access_token':token_for(u),'token_type':'bearer','user':user_json(u,include_private=True)}
+@app.post('/api/auth/logout')
+def logout(db:Session=Depends(get_db),u:User=Depends(current_user)):
+    u.token_version=int(u.token_version or 0)+1; db.commit()
+    return {'message':'Signed out. Existing HireX sessions have been revoked.'}
 @app.get('/api/auth/me')
-def me(u:User=Depends(current_user)): return user_json(u)
+def me(u:User=Depends(current_user)): return user_json(u,include_private=True)
 @app.get('/api/profile')
-def profile(u:User=Depends(current_user)): return user_json(u)
+def profile(u:User=Depends(current_user)): return user_json(u,include_private=True)
 @app.put('/api/profile')
 def update_profile(data:ProfileInput,db:Session=Depends(get_db),u:User=Depends(current_user)):
     name=data.name.strip(); department=(data.department or '').strip() or None; register_number=(data.register_number or '').strip() or None
@@ -56,13 +186,224 @@ def update_profile(data:ProfileInput,db:Session=Depends(get_db),u:User=Depends(c
     if u.role=='student' and not department: raise HTTPException(422,'Department is required for student accounts.')
     if u.role=='student' and not register_number: raise HTTPException(422,'Register number is required for student accounts.')
     if register_number and db.query(User).filter(User.id!=u.id,User.role=='student',func.lower(User.register_number)==register_number.lower()).first(): raise HTTPException(409,'That register number is already in use.')
-    u.name=name; u.department=department; u.register_number=register_number; db.commit(); db.refresh(u); return user_json(u)
+    if data.date_of_birth and data.date_of_birth>=date.today(): raise HTTPException(422,'Date of birth must be in the past.')
+    phone=(data.phone_number or '').strip()
+    if phone and not re.fullmatch(r'[+()\d .-]{7,40}',phone): raise HTTPException(422,'Enter a valid phone number.')
+    u.name=name; u.department=department; u.register_number=register_number
+    if data.academic_year and not re.fullmatch(r'\d{4}-\d{4}',data.academic_year.strip()): raise HTTPException(422,'Academic year must use the format 2023-2027.')
+    if data.study_level and data.study_level not in {'UG','PG'}: raise HTTPException(422,'Choose UG or PG for study level.')
+    for key in ('date_of_birth','academic_year','study_level','branch','department_description','about','address','section','institution','phone_number','gender','guardian_name'):
+        value=getattr(data,key); setattr(u,key,value.strip() if isinstance(value,str) else value)
+    u.additional_email=str(data.additional_email).strip().casefold() if data.additional_email else None
+    db.commit(); db.refresh(u); return user_json(u,include_private=True)
 @app.post('/api/profile/password')
 def change_password(data:PasswordInput,db:Session=Depends(get_db),u:User=Depends(current_user)):
     if not verify_password(data.current_password,u.password_hash): raise HTTPException(400,'Current password is incorrect.')
     if data.new_password!=data.confirm_password: raise HTTPException(422,'New password and confirmation do not match.')
     if verify_password(data.new_password,u.password_hash): raise HTTPException(422,'Choose a new password different from your current password.')
-    u.password_hash=hash_password(data.new_password); db.commit(); return {'message':'Password changed successfully.'}
+    u.password_hash=hash_password(data.new_password); u.token_version=int(u.token_version or 0)+1; db.commit(); return {'message':'Password changed successfully. Sign in again to continue.'}
+def password_reset_hash(email,code):
+    secret=os.getenv('HIREX_SECRET','').encode()
+    return hmac.new(secret,f'{email}:{code}'.encode(),hashlib.sha256).hexdigest()
+def send_password_reset_email(email,code):
+    host=os.getenv('HIREX_SMTP_HOST'); sender=os.getenv('HIREX_SMTP_FROM'); username=os.getenv('HIREX_SMTP_USER'); password=os.getenv('HIREX_SMTP_PASSWORD')
+    if not host or not sender or not username or not password:
+        if dev_email_delivery_allowed():
+            print(f'[HireX DEV AUTH] Password reset for {email}: {code}')
+            return {'delivered':False,'dev_code':code}
+        raise HTTPException(503,'Email OTP is not configured. Contact the HireX administrator.')
+    port=int(os.getenv('HIREX_SMTP_PORT','587')); message=EmailMessage(); message['Subject']='Your HireX password reset code'; message['From']=sender; message['To']=email
+    message.set_content(f'Your HireX verification code is {code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.')
+    context=ssl.create_default_context()
+    if os.getenv('HIREX_SMTP_SSL','').lower()=='true':
+        with smtplib.SMTP_SSL(host,port,context=context,timeout=12) as smtp: smtp.login(username,password); smtp.send_message(message)
+    else:
+        with smtplib.SMTP(host,port,timeout=12) as smtp:
+            if os.getenv('HIREX_SMTP_STARTTLS','true').lower()=='true': smtp.starttls(context=context)
+            smtp.login(username,password); smtp.send_message(message)
+    return {'delivered':True,'dev_code':None}
+
+def smtp_configured():
+    return all(os.getenv(key) for key in ('HIREX_SMTP_HOST','HIREX_SMTP_FROM','HIREX_SMTP_USER','HIREX_SMTP_PASSWORD'))
+
+def dev_email_delivery_allowed():
+    enabled=os.getenv('HIREX_DEV_AUTH_CODES','').strip().lower() in {'1','true','yes'}
+    return enabled and os.getenv('HIREX_ENV','development').strip().lower()!='production'
+
+def deliver_auth_code(email,code,subject,body):
+    if smtp_configured():
+        send_auth_email(email,code,subject,body)
+        return {'delivered':True,'dev_code':None}
+    if not dev_email_delivery_allowed():
+        raise HTTPException(503,'Email delivery is not configured. Contact the HireX administrator.')
+    print(f'[HireX DEV AUTH] {subject} for {email}: {code}')
+    return {'delivered':False,'dev_code':code}
+
+def email_verification_hash(email,code):
+    secret=os.getenv('HIREX_SECRET','').encode()
+    return hmac.new(secret,f'verify:{email}:{code}'.encode(),hashlib.sha256).hexdigest()
+
+def create_email_verification(db,email):
+    code=f'{secrets.randbelow(1000000):06d}'
+    db.query(EmailVerificationCode).filter_by(email=email).delete(synchronize_session=False)
+    db.add(EmailVerificationCode(email=email,code_hash=email_verification_hash(email,code),expires_at=datetime.utcnow()+timedelta(minutes=10),attempts=0))
+    db.commit()
+    return code
+
+def send_auth_email(email,code,subject,body_template):
+    if not smtp_configured(): raise RuntimeError('SMTP is not configured.')
+    host=os.environ['HIREX_SMTP_HOST']; sender=os.environ['HIREX_SMTP_FROM']; username=os.environ['HIREX_SMTP_USER']; password=os.environ['HIREX_SMTP_PASSWORD']
+    port=int(os.getenv('HIREX_SMTP_PORT','587')); message=EmailMessage(); message['Subject']=subject; message['From']=sender; message['To']=email
+    message.set_content(body_template.format(code=code))
+    context=ssl.create_default_context()
+    if os.getenv('HIREX_SMTP_SSL','').lower()=='true':
+        with smtplib.SMTP_SSL(host,port,context=context,timeout=12) as smtp: smtp.login(username,password); smtp.send_message(message)
+    else:
+        with smtplib.SMTP(host,port,timeout=12) as smtp:
+            if os.getenv('HIREX_SMTP_STARTTLS','true').lower()=='true': smtp.starttls(context=context)
+            smtp.login(username,password); smtp.send_message(message)
+
+GOOGLE_AUTHORIZATION_ENDPOINT='https://accounts.google.com/o/oauth2/v2/auth'
+GOOGLE_TOKEN_ENDPOINT='https://oauth2.googleapis.com/token'
+GOOGLE_JWKS_ENDPOINT='https://www.googleapis.com/oauth2/v3/certs'
+GOOGLE_ISSUERS=('https://accounts.google.com','accounts.google.com')
+_google_jwks_cache={'keys':None,'expires_at':0}
+
+def google_oauth_config():
+    config={key:os.getenv(key) for key in ('HIREX_GOOGLE_CLIENT_ID','HIREX_GOOGLE_CLIENT_SECRET','HIREX_GOOGLE_REDIRECT_URI')}
+    if not all(config.values()): raise HTTPException(503,'Google sign-in is not configured. Contact the HireX administrator.')
+    return config
+
+def google_frontend_url():
+    frontend=os.getenv('HIREX_FRONTEND_URL','http://localhost:5173').rstrip('/')
+    if not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::\d+)?|http://(?:localhost|127\.0\.0\.1)(?::\d+)?',frontend):
+        raise HTTPException(503,'The HireX frontend URL is not configured safely.')
+    return frontend
+
+def oauth_digest(value):
+    return hmac.new(os.getenv('HIREX_SECRET','').encode(),value.encode(),hashlib.sha256).hexdigest()
+
+def _google_exchange_code(code,redirect_uri,verifier):
+    config=google_oauth_config()
+    body=urlencode({'code':code,'client_id':config['HIREX_GOOGLE_CLIENT_ID'],'client_secret':config['HIREX_GOOGLE_CLIENT_SECRET'],'redirect_uri':redirect_uri,'grant_type':'authorization_code','code_verifier':verifier}).encode()
+    request=UrlRequest(GOOGLE_TOKEN_ENDPOINT,data=body,headers={'Content-Type':'application/x-www-form-urlencoded'},method='POST')
+    with urlopen(request,timeout=12) as response: return json.loads(response.read())
+
+def _google_jwks():
+    import time as _time
+    if _google_jwks_cache['keys'] and _google_jwks_cache['expires_at']>_time.time(): return _google_jwks_cache['keys']
+    with urlopen(GOOGLE_JWKS_ENDPOINT,timeout=12) as response: data=json.loads(response.read())
+    keys=data.get('keys')
+    if not isinstance(keys,list) or not keys: raise ValueError('Google signing keys are unavailable.')
+    _google_jwks_cache.update(keys=keys,expires_at=_time.time()+3600)
+    return keys
+
+def _google_verify_identity(id_token,expected_nonce,client_id):
+    header=jwt.get_unverified_header(id_token)
+    if header.get('alg')!='RS256' or not header.get('kid'): raise ValueError('Unsupported Google token signing key.')
+    key=next((item for item in _google_jwks() if item.get('kid')==header['kid'] and item.get('kty')=='RSA' and item.get('use','sig')=='sig' and item.get('alg','RS256')=='RS256' and ('key_ops' not in item or 'verify' in item['key_ops'])),None)
+    if key is None: raise ValueError('Google signing key was not found.')
+    claims=jwt.decode(id_token,key,algorithms=['RS256'],audience=client_id,issuer=list(GOOGLE_ISSUERS),options={'require_exp':True,'require_iat':True,'require_sub':True,'require_aud':True,'require_iss':True})
+    if isinstance(claims.get('aud'),list) and len(claims['aud'])>1 and claims.get('azp')!=client_id: raise ValueError('Google authorized-party claim is invalid.')
+    if not isinstance(claims.get('sub'),str) or not claims['sub'] or not isinstance(claims.get('email'),str): raise ValueError('Google account claims are incomplete.')
+    if claims.get('email_verified') is not True: raise ValueError('Google email is not verified.')
+    if not hmac.compare_digest(str(claims.get('nonce','')),expected_nonce): raise ValueError('Google nonce validation failed.')
+    try: email=str(Login(email=claims['email'],password='oauth-claim-validation').email).strip().casefold()
+    except Exception as exc: raise ValueError('Google email claim is invalid.') from exc
+    return {'sub':claims['sub'],'email':email}
+
+@app.get('/api/auth/google/start', dependencies=[Depends(auth_rate_limit('google-start',ip_limit=20,window_seconds=900))])
+def google_start(db:Session=Depends(get_db)):
+    config=google_oauth_config(); google_frontend_url(); state=secrets.token_urlsafe(32); nonce=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(48)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    db.query(OAuthLoginState).filter(OAuthLoginState.expires_at<datetime.utcnow()-timedelta(minutes=10)).delete(synchronize_session=False)
+    db.add(OAuthLoginState(state_hash=oauth_digest(state),nonce=nonce,pkce_verifier=verifier,expires_at=datetime.utcnow()+timedelta(minutes=10)))
+    db.commit()
+    params={'client_id':config['HIREX_GOOGLE_CLIENT_ID'],'redirect_uri':config['HIREX_GOOGLE_REDIRECT_URI'],'response_type':'code','scope':'openid email profile','state':state,'nonce':nonce,'code_challenge':challenge,'code_challenge_method':'S256','prompt':'select_account'}
+    from fastapi.responses import RedirectResponse
+    response=RedirectResponse(GOOGLE_AUTHORIZATION_ENDPOINT+'?'+urlencode(params),status_code=302)
+    response.set_cookie('hirex_oauth_state',state,max_age=600,path='/api/auth/google/callback',secure=config['HIREX_GOOGLE_REDIRECT_URI'].lower().startswith('https://'),httponly=True,samesite='lax')
+    return response
+
+@app.get('/api/auth/google/callback')
+def google_callback(request:Request,code:str=Query(min_length=1,max_length=2048),state:str=Query(min_length=20,max_length=256),db:Session=Depends(get_db)):
+    config=google_oauth_config(); frontend=google_frontend_url(); row=db.query(OAuthLoginState).filter_by(state_hash=oauth_digest(state)).first(); now=datetime.utcnow()
+    cookie_state=request.cookies.get('hirex_oauth_state','')
+    if not hmac.compare_digest(cookie_state,state) or not row or row.used_at or row.expires_at<=now: raise HTTPException(400,'Google sign-in could not be validated. Start again.')
+    nonce=row.nonce; verifier=row.pkce_verifier; row.used_at=now; db.commit()
+    try:
+        tokens=_google_exchange_code(code,config['HIREX_GOOGLE_REDIRECT_URI'],verifier)
+        claims=_google_verify_identity(tokens['id_token'],nonce,config['HIREX_GOOGLE_CLIENT_ID'])
+    except Exception:
+        raise HTTPException(401,'Google sign-in could not be verified. Start again.')
+    user=db.query(User).filter_by(google_sub=claims['sub']).first()
+    if user and user.email.casefold()!=claims['email']:
+        raise HTTPException(403,'This Google identity is linked to a different HireX email.')
+    if user and not user.email_verified:
+        raise HTTPException(403,'Verify your HireX email before signing in.')
+    if not user:
+        user=db.query(User).filter(func.lower(User.email)==claims['email']).first()
+        if not user:
+            raise HTTPException(403,'Create and verify a HireX account before linking Google sign-in.')
+        if not user.email_verified:
+            raise HTTPException(403,'Verify your HireX email before linking Google sign-in.')
+        if user.google_sub and user.google_sub!=claims['sub']:
+            raise HTTPException(409,'A different Google account is already linked to this HireX account.')
+        user.google_sub=claims['sub']; db.commit()
+    handoff=secrets.token_urlsafe(32); row.login_code_hash=oauth_digest(handoff); row.login_code_expires_at=datetime.utcnow()+timedelta(minutes=2); row.user_id=user.id; db.commit()
+    from fastapi.responses import RedirectResponse
+    response=RedirectResponse(frontend+'/#google_code='+quote(handoff,safe=''),status_code=303)
+    response.delete_cookie('hirex_oauth_state',path='/api/auth/google/callback',secure=config['HIREX_GOOGLE_REDIRECT_URI'].lower().startswith('https://'),httponly=True,samesite='lax')
+    return response
+
+@app.post('/api/auth/google/exchange', dependencies=[Depends(auth_rate_limit('google-exchange',ip_limit=10,window_seconds=900))])
+def google_exchange(data:GoogleCodeExchange,db:Session=Depends(get_db)):
+    row=db.query(OAuthLoginState).filter_by(login_code_hash=oauth_digest(data.code)).first(); now=datetime.utcnow()
+    if not row or not row.login_code_expires_at or row.login_code_expires_at<=now:
+        raise HTTPException(400,'Google sign-in code is invalid or expired.')
+    user=db.get(User,row.user_id) if row.user_id else None
+    row.login_code_hash=None; row.login_code_expires_at=None; row.user_id=None; db.commit()
+    if not user or not user.email_verified: raise HTTPException(400,'Google sign-in code is invalid or expired.')
+    return {'access_token':token_for(user),'token_type':'bearer','user':user_json(user,include_private=True)}
+
+@app.post('/api/auth/password-reset/request', dependencies=[Depends(auth_rate_limit('password-reset-request',ip_limit=10,window_seconds=3600,account_limit=5))])
+def request_password_reset(data:PasswordResetRequest,db:Session=Depends(get_db)):
+    email=str(data.email).strip().casefold()
+    recent=db.query(PasswordResetCode).filter(PasswordResetCode.email==email,PasswordResetCode.created_at>datetime.utcnow()-timedelta(seconds=60)).first()
+    if recent: return {'message':'If an account uses that email, a verification code has been sent.'}
+    user=db.query(User).filter(func.lower(User.email)==email).first()
+    delivery=None
+    if user:
+        code=f'{secrets.randbelow(1000000):06d}'
+        db.query(PasswordResetCode).filter_by(email=email).delete(synchronize_session=False)
+        record=PasswordResetCode(email=email,code_hash=password_reset_hash(email,code),expires_at=datetime.utcnow()+timedelta(minutes=10),attempts=0)
+        db.add(record); db.commit()
+        try:
+            delivery=send_password_reset_email(email,code)
+        except HTTPException:
+            db.delete(record); db.commit(); raise
+        except Exception:
+            db.delete(record); db.commit()
+            return {'message':'If an account uses that email and mail is available, a verification code will be sent.'}
+    if delivery and not delivery.get('delivered'):
+        return {'message':'Email delivery is not configured in local development. Use the verification code shown below.','dev_code':delivery.get('dev_code')}
+    return {'message':'If an account uses that email and mail is available, a verification code will be sent.'}
+
+@app.post('/api/auth/password-reset/confirm', dependencies=[Depends(auth_rate_limit('password-reset-confirm',ip_limit=20,window_seconds=900,account_limit=8))])
+def confirm_password_reset(data:PasswordResetConfirm,db:Session=Depends(get_db)):
+    email=str(data.email).strip().casefold()
+    if data.new_password!=data.confirm_password: raise HTTPException(422,'New password and confirmation do not match.')
+    record=db.query(PasswordResetCode).filter_by(email=email).first()
+    if not record or record.expires_at<datetime.utcnow() or record.attempts>=5:
+        if record: db.delete(record); db.commit()
+        raise HTTPException(400,'The code is invalid or expired. Request a new code.')
+    if not hmac.compare_digest(record.code_hash,password_reset_hash(email,data.otp)):
+        record.attempts+=1; db.commit()
+        raise HTTPException(400,'The code is invalid or expired. Request a new code.')
+    user=db.query(User).filter(func.lower(User.email)==email).first()
+    if not user: db.delete(record); db.commit(); raise HTTPException(400,'The code is invalid or expired. Request a new code.')
+    user.password_hash=hash_password(data.new_password); user.token_version=int(user.token_version or 0)+1; db.delete(record); db.commit()
+    return {'message':'Password updated successfully. You can now sign in with your new password.'}
 PROFILE_DIR=UPLOADS/'profile'; PROFILE_DIR.mkdir(exist_ok=True)
 PROFILE_TYPES={'.jpg':('image/jpeg',b'\xff\xd8\xff'),'.jpeg':('image/jpeg',b'\xff\xd8\xff'),'.png':('image/png',b'\x89PNG\r\n\x1a\n')}
 @app.post('/api/profile/photo')
@@ -76,7 +417,7 @@ def upload_profile_photo(file:UploadFile=File(...),db:Session=Depends(get_db),u:
     if u.profile_photo:
         old=Path(u.profile_photo)
         if old.parent.resolve()==PROFILE_DIR.resolve(): old.unlink(missing_ok=True)
-    u.profile_photo=str(destination); db.commit(); return user_json(u)
+    u.profile_photo=str(destination); db.commit(); return user_json(u,include_private=True)
 @app.get('/api/profile/photo')
 def get_profile_photo(u:User=Depends(current_user)):
     if not u.profile_photo or not Path(u.profile_photo).is_file(): raise HTTPException(404,'No profile photo is available.')
@@ -89,7 +430,7 @@ def delete_profile_photo(db:Session=Depends(get_db),u:User=Depends(current_user)
         path=Path(u.profile_photo)
         if path.parent.resolve()==PROFILE_DIR.resolve(): path.unlink(missing_ok=True)
         u.profile_photo=None; db.commit()
-    return user_json(u)
+    return user_json(u,include_private=True)
 @app.get('/api/jobs')
 def jobs(db:Session=Depends(get_db),u:User=Depends(current_user)):
     return [job_json(j) for j in db.query(Job).filter_by(active=True).order_by(Job.created_at.desc()).all()]
@@ -168,15 +509,17 @@ def screen(aid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
     a=db.get(Application,aid); owned(a,u)
     if not a.resume: raise HTTPException(400,'Upload a resume before starting analysis.')
     j=db.get(Job,a.job_id); total,detail=analyze(a.resume.extracted_text,j)
+    detail['job_context']={**detail.get('job_context',{}),**_job_criteria_snapshot(j),'criteria_hash':_job_criteria_hash(j)}
+    detail['resume_fingerprint']=_resume_fingerprint(a)
     result=db.query(ATSResult).filter_by(application_id=aid).first()
     if result: result.overall_score=total; result.details=json.dumps(detail); result.qualification_status=detail['qualification_status']; result.created_at=datetime.utcnow()
     else: result=ATSResult(application_id=aid,overall_score=total,details=json.dumps(detail),qualification_status=detail['qualification_status']); db.add(result)
-    a.status=detail['qualification_status'].title().replace(' ',' '); a.current_stage='Aptitude Assessment' if total>=j.minimum_score else 'ATS Screening'; db.commit(); return {'application_id':aid,'score':total,**detail}
+    a.status=detail['qualification_status'].title().replace(' ',' '); a.current_stage='Aptitude Assessment' if detail['qualification_status']=='QUALIFIED' else 'ATS Screening'; db.commit(); return {'application_id':aid,'score':total,**detail,'is_stale':False}
 @app.get('/api/ats/{aid}')
 def get_result(aid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
     a=db.get(Application,aid); owned(a,u)
     if not a.result: raise HTTPException(404,'Analysis is not available yet.')
-    return {'application_id':aid,'score':a.result.overall_score,**json.loads(a.result.details)}
+    return {'application_id':aid,'score':a.result.overall_score,**_analysis_details(a)}
 def admin_application_query(db,department=None,register_number=None,search=None,job_id=None,status=None,min_score=None,max_score=None,date_from=None,date_to=None):
     q=db.query(Application).join(User,Application.student_id==User.id).join(Job,Application.job_id==Job.id).outerjoin(ATSResult,ATSResult.application_id==Application.id)
     if department: q=q.filter(func.lower(User.department)==department.lower())
@@ -211,8 +554,11 @@ def candidates(db:Session=Depends(get_db),u:User=Depends(require_admin),departme
     event_date=func.coalesce(ATSResult.created_at,Application.created_at)
     if date_from: q=q.filter(event_date>=datetime.combine(date_from,time.min))
     if date_to: q=q.filter(event_date<datetime.combine(date_to+timedelta(days=1),time.min))
-    total=q.with_entities(User.id).group_by(User.id).count()
-    rows=q.group_by(User.id).order_by(func.max(Application.created_at).desc().nullslast(),User.name).offset(offset).limit(limit).all()
+    matched_users=q.with_entities(User.id.label('student_id'),User.name.label('student_name'),func.max(Application.created_at).label('latest_activity')).group_by(User.id,User.name).subquery()
+    total=db.query(func.count()).select_from(matched_users).scalar() or 0
+    page_ids=[row[0] for row in db.query(matched_users.c.student_id).order_by(matched_users.c.latest_activity.desc().nullslast(),matched_users.c.student_name.asc()).offset(offset).limit(limit).all()]
+    rows_by_id={person.id:(person,latest_aid) for person,latest_aid in q.filter(User.id.in_(page_ids)).group_by(User.id).all()} if page_ids else {}
+    rows=[rows_by_id[student_id] for student_id in page_ids if student_id in rows_by_id]
     result=[]
     for person,latest_aid in rows:
         selected_aid=latest_aid
@@ -236,7 +582,7 @@ def candidate_detail(student_id:int,db:Session=Depends(get_db),u:User=Depends(re
     for app_row in applications:
         item=app_json(app_row)
         if app_row.result:
-            item['analysis']={'application_id':app_row.id,'score':app_row.result.overall_score,'qualification_status':app_row.result.qualification_status,**json.loads(app_row.result.details)}
+            item['analysis']={'application_id':app_row.id,'score':app_row.result.overall_score,**_analysis_details(app_row)}
         results.append(item)
     profile_data=user_json(person); profile_data['photo_url']=f'/api/admin/candidates/{person.id}/photo?v={Path(person.profile_photo).name}' if person.profile_photo else None
     return {'profile':profile_data,'applications':results}
@@ -253,7 +599,9 @@ def admin_candidate_photo(student_id:int,db:Session=Depends(get_db),u:User=Depen
 def analytics(db:Session=Depends(get_db),u:User=Depends(require_admin),department:str|None=None,register_number:str|None=None,search:str|None=None,job_id:int|None=None,status:str|None=None,min_score:float|None=Query(default=None,ge=0,le=100),max_score:float|None=Query(default=None,ge=0,le=100),date_from:date|None=None,date_to:date|None=None):
     filters=dict(department=department,register_number=register_number,search=search,job_id=job_id,status=status,min_score=min_score,max_score=max_score,date_from=date_from,date_to=date_to)
     records=admin_application_query(db,**filters).options(joinedload(Application.student),joinedload(Application.job),joinedload(Application.result)).order_by(Application.created_at.asc()).all()
-    screened=[a for a in records if a.result]; scores=[a.result.overall_score for a in screened]
+    stale_ids={a.id for a in records if a.result and _analysis_details(a)['is_stale']}
+    stale_results=[a for a in records if a.id in stale_ids]
+    screened=[a for a in records if a.result and a.id not in stale_ids]; scores=[a.result.overall_score for a in screened]
     qualified=sum(a.result.qualification_status=='QUALIFIED' for a in screened); active_jobs=db.query(Job).filter(Job.active.is_(True))
     if job_id is not None: active_jobs=active_jobs.filter(Job.id==job_id)
     ranges=[(0,20),(21,40),(41,60),(61,80),(81,100)]
@@ -285,51 +633,157 @@ def analytics(db:Session=Depends(get_db),u:User=Depends(require_admin),departmen
         if search:
             term=f'%{search.strip().lower()}%'; users=users.filter(or_(func.lower(User.name).like(term),func.lower(User.email).like(term),func.lower(func.coalesce(User.register_number,'')).like(term),func.lower(func.coalesce(User.department,'')).like(term)))
         candidate_count=users.count()
-    return {'candidates':candidate_count,'total_resumes_screened':len(screened),'qualified':qualified,'not_qualified':len(screened)-qualified,'average_score':round(sum(scores)/len(scores),1) if scores else None,'highest_score':max(scores) if scores else None,'active_job_roles':active_jobs.count(),'score_distribution':distribution,'qualification':{'qualified':qualified,'not_qualified':len(screened)-qualified},'department_analysis':department_analysis,'by_job':by_job,'component_performance':components,'trend':trend,'applications':len(records),'students':candidate_count,'jobs':active_jobs.count(),'screened':len(screened),'rejected':len(screened)-qualified,'filter_options':{'departments':[x[0] for x in db.query(User.department).filter(User.role=='student',User.department.is_not(None)).distinct().order_by(User.department).all()],'jobs':[{'id':j.id,'title':j.title} for j in db.query(Job).order_by(Job.title).all()]}}
+    return {'candidates':candidate_count,'total_resumes_screened':len(screened),'stale_analyses':len(stale_results),'qualified':qualified,'not_qualified':len(screened)-qualified,'average_score':round(sum(scores)/len(scores),1) if scores else None,'highest_score':max(scores) if scores else None,'active_job_roles':active_jobs.count(),'score_distribution':distribution,'qualification':{'qualified':qualified,'not_qualified':len(screened)-qualified},'department_analysis':department_analysis,'by_job':by_job,'component_performance':components,'trend':trend,'applications':len(records),'students':candidate_count,'jobs':active_jobs.count(),'screened':len(screened),'rejected':len(screened)-qualified,'filter_options':{'departments':[x[0] for x in db.query(User.department).filter(User.role=='student',User.department.is_not(None)).distinct().order_by(User.department).all()],'jobs':[{'id':j.id,'title':j.title} for j in db.query(Job).order_by(Job.title).all()]}}
 def report_data(aid,db,u):
     a=db.get(Application,aid); owned(a,u)
     if not a.result: raise HTTPException(404,'Analysis is not available yet.')
-    return a,json.loads(a.result.details)
+    return a,_analysis_details(a)
+def _report_compact(value, limit=170):
+    if value is None:
+        return ''
+    if isinstance(value, dict):
+        pieces=[]
+        for key,item in list(value.items())[:4]:
+            if item is None or item == '' or item == [] or item == {}:
+                continue
+            label=str(key).replace('_',' ')
+            pieces.append(f"{label}: {_report_compact(item,55)}")
+        text='; '.join(pieces)
+    elif isinstance(value, (list,tuple,set)):
+        text='; '.join(_report_compact(item,65) for item in list(value)[:4] if item is not None)
+    else:
+        text=re.sub(r'\s+',' ',str(value)).strip()
+    if len(text)>limit:
+        text=text[:limit-1].rsplit(' ',1)[0].rstrip(' ,;')+'…'
+    return text
+
+def _report_items(value, limit=4, chars=150):
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        items=[f"{str(key).replace('_',' ')}: {_report_compact(item,chars)}" for key,item in value.items() if item is not None][:limit]
+    elif isinstance(value, (list,tuple,set)):
+        items=[_report_compact(item,chars) for item in list(value)[:limit] if item is not None]
+    else:
+        items=[_report_compact(value,chars)]
+    return [item for item in items if item]
+
+def _report_skill_items(items, limit):
+    rows=[]
+    for item in (items or [])[:limit]:
+        if not isinstance(item,dict):
+            rows.append(_report_compact(item,150)); continue
+        name=item.get('skill') or item.get('name') or 'Skill'
+        match=item.get('match_type') or ('Exact evidence' if item.get('exact_match') else 'No explicit evidence')
+        score=item.get('evidence_score')
+        line=f"{name} — {match}"
+        if score is not None:
+            line+=f" · Evidence score {score}/100"
+        evidence=item.get('detailed_evidence') or item.get('reason')
+        if evidence:
+            line+=f" · {_report_compact(evidence,75)}"
+        rows.append(_report_compact(line,165))
+    return rows
+
+def _ats_export_pages(application, details):
+    score=application.result.overall_score
+    threshold=details.get('minimum_required_score',details.get('minimum_score'))
+    try:
+        threshold=float(threshold) if threshold is not None else None
+    except (TypeError,ValueError):
+        threshold=None
+    difference=f"{score-threshold:+.0f}" if threshold is not None else 'Not configured'
+    score_lines=_report_items(details.get('scores'),limit=7,chars=130)
+    required=_report_skill_items(details.get('required_skills'),7)
+    preferred=_report_skill_items(details.get('optional_skills'),4)
+    experience=_report_items(details.get('experience_analysis'),limit=2,chars=125)
+    certifications=_report_items(details.get('certification_analysis'),limit=2,chars=125)
+    projects=[]
+    for project in (details.get('project_analysis') or {}).get('projects',[])[:3]:
+        if not isinstance(project,dict):
+            projects.append(_report_compact(project,160)); continue
+        name=project.get('project_name','Project')
+        fields=[]
+        for label,key in [('Domain','project_domain'),('Tech','programming_languages'),('Frameworks','frameworks'),('Tools','tools'),('Outcome','results_metrics')]:
+            value=project.get(key)
+            if value:
+                fields.append(f"{label}: {_report_compact(value,42)}")
+        projects.append(_report_compact(f"{name} — {'; '.join(fields) or 'Project details recorded'}",145))
+    quality=_report_items(details.get('resume_quality_analysis'),limit=1,chars=120)
+    technical=_report_items(details.get('technical_expression'),limit=1,chars=120)
+    education=_report_items(details.get('education_eligibility'),limit=1,chars=120)
+    strengths=_report_items(details.get('strengths'),limit=3,chars=125)
+    weaknesses=_report_items(details.get('weaknesses'),limit=3,chars=125)
+    recommendations=_report_items(details.get('recommendations'),limit=3,chars=130)
+    corrections=_report_items(details.get('corrections'),limit=2,chars=120)
+    analyzed_job=(details.get('job_context') or {}).get('title') or application.job.title
+    analysis_freshness=('Stale — job criteria or resume changed after analysis; reanalysis is required.'
+                        if details.get('is_stale') else 'Current')
+    analyzed_qualification=details.get('analyzed_qualification_status') or details.get('qualification_status') or application.result.qualification_status or 'Pending'
+    pages=[
+        ('Overview',[
+            ('Candidate',[application.student.name]),('Role as analyzed',[analyzed_job]),
+            ('Analysis freshness',[analysis_freshness]),
+            ('Overall ATS score',[f'{score:.0f}/100']),('Qualification at analysis',[analyzed_qualification]),
+            ('Minimum required score',[f"{threshold}/100 · Difference {difference} points" if threshold is not None else 'Not configured']),
+            ('Score breakdown',score_lines or ['Component scores are not available.'])]),
+        ('Skills match',[
+            ('Required skills',required or ['No required skill evidence is available.']),
+            ('Preferred skills',preferred or ['No preferred skills are configured.'])]),
+        ('Experience & projects',[
+            ('Experience',experience or ['No structured experience details were recorded.']),
+            ('Projects',projects or ['No project details were recorded.']),
+            ('Certifications',certifications or ['No certification details were recorded.']),
+            ('Resume quality',quality or ['No separate resume quality notes were recorded.']),
+            ('Technical expression',technical or ['No separate technical expression notes were recorded.']),
+            ('Education eligibility',education or ['No education eligibility notes were recorded.'])]),
+        ('Feedback & next steps',[
+            ('Strengths',strengths or ['No strengths were recorded.']),
+            ('Areas to improve',weaknesses or ['No areas to improve were recorded.']),
+            ('Recommendations',recommendations or ['No recommendations were recorded.']),
+            ('Resume corrections',corrections or ['No corrections were recorded.']),
+            ('Review note',['This is an evidence-based screening aid. A recruiter should review the resume and role criteria before making a hiring decision.'])])]
+    seen=set()
+    for _,sections in pages:
+        for index,(label,items) in enumerate(sections):
+            unique=[]
+            for item in items:
+                normalized=re.sub(r'\W+',' ',str(item)).strip().casefold()
+                if normalized and normalized not in seen:
+                    seen.add(normalized); unique.append(item)
+            sections[index]=(label,unique or ['No additional distinct details recorded.'])
+    return pages
+
 @app.get('/api/reports/{aid}/docx')
 def docx_report(aid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
     a,d=report_data(aid,db,u)
     try:
         from docx import Document
-        doc=Document(); doc.add_heading('HIREX',0); doc.add_heading('ATS & Resume Screening Report',1)
-        doc.add_paragraph(f'Candidate: {a.student.name} | Job: {a.job.title}'); doc.add_heading(f"Overall ATS Score: {d['scores']['required']*0 + a.result.overall_score:.0f}/100 — {d['qualification_status']}",2)
-        for title,key in [('Score Breakdown','scores'),('Required Skill Analysis','required_skills'),('Optional Skill Analysis','optional_skills'),('Strengths','strengths'),('Weaknesses','weaknesses'),('Missing Skills','missing_skills'),('Recommendations','recommendations')]:
-            doc.add_heading(title,2); obj=d.get(key,{})
-            if isinstance(obj,dict): doc.add_paragraph(json.dumps(obj,indent=2))
-            else:
-                for item in obj: doc.add_paragraph(str(item),style='List Bullet')
-        doc.add_heading('Qualification and Score Threshold',2)
-        doc.add_paragraph(f"Minimum required: {d.get('minimum_required_score', 'Not configured')}/100 | Difference: {a.result.overall_score - int(d.get('minimum_required_score', 0)):+d} points | Status: {d.get('qualification_status', 'Unknown')}")
-        for title,key in [('Education Eligibility','education_eligibility'),('Resume Quality','resume_quality_analysis'),('Technical Expression','technical_expression')]:
-            doc.add_heading(title,2); doc.add_paragraph(json.dumps(d.get(key,{}),indent=2))
-        doc.add_heading('Required Skill Evidence Matrix',2)
-        for item in d.get('required_skills',[]):
-            doc.add_paragraph(f"{item.get('skill')}: Exact evidence: {'Yes' if item.get('exact_match') else 'No'} | Demonstrated: {item.get('match_type') or 'No evidence'} | Related capabilities: {', '.join(item.get('related_capabilities',[])) or 'None'} | Evidence score: {item.get('evidence_score',0)}/100",style='List Bullet')
-            if item.get('detailed_evidence'): doc.add_paragraph('Resume evidence: '+'; '.join(item['detailed_evidence']))
-        doc.add_heading('Resume Section Evidence',2)
-        for item in d.get('resume_section_evidence',[]):
-            doc.add_paragraph(f"{item.get('section')}: {item.get('evidence_count',0)} evidence statements",style='List Bullet')
-            for evidence in item.get('evidence',[]): doc.add_paragraph(evidence)
-        doc.add_heading('Additional Skills Discovered',2)
-        for item in d.get('additional_skills_found',[]): doc.add_paragraph(str(item),style='List Bullet')
-        doc.add_heading('Project-Derived Knowledge',2)
-        doc.add_paragraph(json.dumps(d.get('project_derived_knowledge',{}),indent=2))
-        doc.add_heading('Project-by-Project Analysis',2)
-        for project in d.get('project_analysis',{}).get('projects',[]):
-            doc.add_heading(project.get('project_name','Project'),3)
-            for label,key in [('Domain','project_domain'),('Languages','programming_languages'),('Frameworks','frameworks'),('Libraries','libraries'),('Tools','tools'),('Models and algorithms','models_and_algorithms'),('Methods','methods'),('Demonstrated capabilities','technical_concepts'),('Application area','application_area'),('Resume evidence','implementation_evidence'),('Reported results','results_metrics')]:
-                value=project.get(key)
-                if value: doc.add_paragraph(f"{label}: {value if isinstance(value,str) else ', '.join(value)}")
-        doc.add_heading('Technical Evidence',2)
-        for item in d.get('technical_evidence',[]):
-            doc.add_paragraph(f"{item.get('source_section','Resume')} — {item.get('project_name') or 'Experience'}: {item.get('implementation','')}")
-            if item.get('results_metrics'): doc.add_paragraph('Reported results: '+'; '.join(item['results_metrics']))
-        stream=io.BytesIO(); doc.save(stream); stream.seek(0); return StreamingResponse(stream,media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',headers={'Content-Disposition':f'attachment; filename=hirex-report-{aid}.docx'})
+        from docx.shared import Inches, Pt, RGBColor
+        doc=Document()
+        section=doc.sections[0]
+        section.top_margin=Inches(.55); section.bottom_margin=Inches(.55)
+        section.left_margin=Inches(.65); section.right_margin=Inches(.65)
+        normal=doc.styles['Normal']; normal.font.name='Aptos'; normal.font.size=Pt(12); normal.font.color.rgb=RGBColor(51,65,85)
+        normal.paragraph_format.space_after=Pt(4); normal.paragraph_format.line_spacing=1.05
+        for style_name,size,color in [('Title',24,RGBColor(23,37,84)),('Heading 1',19,RGBColor(37,99,235)),('Heading 2',14,RGBColor(185,28,28))]:
+            style=doc.styles[style_name]; style.font.name='Aptos Display'; style.font.size=Pt(size); style.font.bold=True; style.font.color.rgb=color
+            style.paragraph_format.space_before=Pt(7); style.paragraph_format.space_after=Pt(4); style.paragraph_format.keep_with_next=True
+        doc.add_heading('HireX · ATS Resume Report',0)
+        pages=_ats_export_pages(a,d)
+        for page_index,(title,sections) in enumerate(pages):
+            if page_index:
+                doc.add_page_break()
+            doc.add_heading(title,level=1)
+            for label,items in sections:
+                doc.add_heading(label,level=2)
+                for item in items:
+                    paragraph=doc.add_paragraph(item,style='List Bullet' if len(items)>1 and label not in {'Candidate','Job role','Overall ATS score','Qualification','Minimum required score'} else 'Normal')
+                    paragraph.paragraph_format.keep_together=True
+        stream=io.BytesIO(); doc.save(stream); stream.seek(0)
+        return StreamingResponse(stream,media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',headers={'Content-Disposition':f'attachment; filename=hirex-report-{aid}.docx'})
     except ImportError: raise HTTPException(501,'DOCX reporting dependency is not installed.')
+
 @app.get('/api/reports/{aid}/pdf')
 def pdf_report(aid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
     a,d=report_data(aid,db,u)
@@ -337,46 +791,40 @@ def pdf_report(aid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
         from reportlab.lib.pagesizes import letter
         from reportlab.pdfgen import canvas
         from reportlab.lib import colors
-        stream=io.BytesIO(); c=canvas.Canvas(stream,pagesize=letter); width,height=letter; y=height-54
-        def line(txt,size=10,bold=False):
-            nonlocal y
-            c.setFont('Helvetica-Bold' if bold else 'Helvetica',size)
-            for wrapped in textwrap.wrap(str(txt),width=96) or ['']:
-                if y<55: c.showPage(); y=height-54
-                c.drawString(48,y,wrapped); y-=16
-        c.setFillColor(colors.HexColor('#123a44')); line('HIREX',22,True); line('ATS & Resume Screening Report',14,True); line(f'Candidate: {a.student.name}  |  Job: {a.job.title}'); line(f"Overall ATS Score: {a.result.overall_score:.0f}/100 — {d['qualification_status']}",13,True)
-        for title,key in [('Score Breakdown','scores'),('Required Skill Analysis','required_skills'),('Optional Skill Analysis','optional_skills'),('Strengths','strengths'),('Weaknesses','weaknesses'),('Missing Skills','missing_skills'),('Recommendations','recommendations')]:
-            y-=6; line(title,12,True); obj=d.get(key,{})
-            vals=[f'{k}: {v}' for k,v in obj.items()] if isinstance(obj,dict) else [str(x) for x in obj]
-            for v in vals: line('• '+v)
-        line('Qualification and Score Threshold',12,True)
-        line(f"Minimum required: {d.get('minimum_required_score', 'Not configured')}/100 | Difference: {a.result.overall_score - int(d.get('minimum_required_score', 0)):+d} points | Status: {d.get('qualification_status', 'Unknown')}")
-        for title,key in [('Education Eligibility','education_eligibility'),('Resume Quality','resume_quality_analysis'),('Technical Expression','technical_expression')]:
-            y-=5; line(title,12,True)
-            value=d.get(key,{})
-            if isinstance(value,dict):
-                for field,detail in value.items(): line(f'{field.replace("_"," ")}: {detail}')
-            else: line(str(value))
-        y-=5; line('Required Skill Evidence Matrix',12,True)
-        for item in d.get('required_skills',[]):
-            line(f"{item.get('skill')}: Exact: {'Yes' if item.get('exact_match') else 'No'} | Demonstrated: {item.get('match_type') or 'No evidence'} | Related: {', '.join(item.get('related_capabilities',[])) or 'None'} | Score: {item.get('evidence_score',0)}/100")
-            for evidence in item.get('detailed_evidence',[]): line('  Evidence: '+evidence)
-        y-=5; line('Resume Section Evidence',12,True)
-        for item in d.get('resume_section_evidence',[]):
-            line(f"{item.get('section')}: {item.get('evidence_count',0)} evidence statements")
-            for evidence in item.get('evidence',[]): line('  '+evidence)
-        y-=6; line('Additional Skills Discovered',12,True)
-        for item in d.get('additional_skills_found',[]): line('• '+item)
-        y-=6; line('Project-Derived Knowledge',12,True)
-        for key,value in d.get('project_derived_knowledge',{}).items(): line(f'{key.replace("_"," ")}: {", ".join(value)}')
-        y-=6; line('Project-by-Project Analysis',12,True)
-        for project in d.get('project_analysis',{}).get('projects',[]):
-            line(f"{project.get('project_name','Project')} — Evidence {project.get('evidence_score',0)}/100",10,True)
-            for label,key in [('Domain','project_domain'),('Languages','programming_languages'),('Frameworks','frameworks'),('Libraries','libraries'),('Tools','tools'),('Models and algorithms','models_and_algorithms'),('Methods','methods'),('Demonstrated capabilities','technical_concepts'),('Application area','application_area'),('Resume evidence','implementation_evidence'),('Reported results','results_metrics')]:
-                value=project.get(key)
-                if value: line(f"{label}: {value if isinstance(value,str) else '; '.join(value)}")
-        y-=6; line('Technical Evidence',12,True)
-        for item in d.get('technical_evidence',[]):
-            line(f"{item.get('source_section','Resume')} — {item.get('project_name') or 'Experience'}: {item.get('implementation','')}")
-        c.save(); stream.seek(0); return StreamingResponse(stream,media_type='application/pdf',headers={'Content-Disposition':f'attachment; filename=hirex-report-{aid}.pdf'})
+        stream=io.BytesIO(); c=canvas.Canvas(stream,pagesize=letter); width,height=letter
+        pages=_ats_export_pages(a,d)
+        navy=colors.HexColor('#172554'); blue=colors.HexColor('#2563EB'); red=colors.HexColor('#DC2626'); ink=colors.HexColor('#334155')
+        for page_index,(title,sections) in enumerate(pages):
+            y=height-54
+            c.setFillColor(navy); c.setFont('Helvetica-Bold',18)
+            c.drawString(48,y,'HireX')
+            c.setFillColor(blue); c.setFont('Helvetica',10)
+            c.drawRightString(width-48,y,'ATS RESUME SCREENING')
+            y-=30
+            c.setStrokeColor(colors.HexColor('#dbe3ef')); c.line(48,y,width-48,y); y-=25
+            c.setFillColor(blue if page_index%2==0 else red); c.setFont('Helvetica-Bold',17)
+            c.drawString(48,y,title); y-=25
+            stop=False
+            def draw_line(text,bold=False):
+                nonlocal y,stop
+                if stop: return
+                c.setFillColor(ink); c.setFont('Helvetica-Bold' if bold else 'Helvetica',12)
+                safe=str(text).encode('latin-1','replace').decode('latin-1')
+                wrapped=textwrap.wrap(safe,width=78,break_long_words=True,break_on_hyphens=False) or ['']
+                for wrapped_line in wrapped:
+                    if y<63:
+                        stop=True; break
+                    c.drawString(53 if not bold else 48,y,wrapped_line); y-=16
+            for label,items in sections:
+                if y<85: stop=True
+                if stop: break
+                y-=4; c.setFillColor(red); c.setFont('Helvetica-Bold',12)
+                c.drawString(48,y,label); y-=18
+                for item in items:
+                    draw_line(('• ' if len(items)>1 and label not in {'Candidate','Job role','Overall ATS score','Qualification','Minimum required score'} else '')+str(item))
+            c.setFillColor(colors.HexColor('#64748b')); c.setFont('Helvetica',10)
+            c.drawRightString(width-48,35,f'Page {page_index+1} of 4')
+            if page_index < len(pages)-1: c.showPage()
+        c.save(); stream.seek(0)
+        return StreamingResponse(stream,media_type='application/pdf',headers={'Content-Disposition':f'attachment; filename=hirex-report-{aid}.pdf'})
     except ImportError: raise HTTPException(501,'PDF reporting dependency is not installed.')

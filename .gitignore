@@ -6,3 +6,32 @@ __pycache__/
 *.db
 backend/hirex.db
 frontend/.env
+backend/uploads/interviews/
+
+# Local credentials and per-developer configuration; only sanitized examples are shared.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Candidate data and local databases must never be added to Git.
+backend/uploads/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+
+# Generated frontend output, Python bytecode, caches, logs and environments.
+frontend/dist/
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log

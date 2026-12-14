@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# FastAPI TestClient dependency used by the HTTP regression suites.
+httpx==0.29.0
