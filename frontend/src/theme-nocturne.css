@@ -1758,3 +1758,274 @@ html[data-theme="light"] .auth-shell .auth-card:focus-within {
   .auth-intro::before, .auth-orbit, .auth-orbit-spin, .auth-shell .auth-wordmark, .auth-shell .auth-card::before { animation: none !important; }
   .auth-orbit, .auth-shell .auth-wordmark { transition: none; translate: none; }
 }
+
+/* =====================================================================
+   Leftover light boxes: every white/pastel box from the original styles
+   that the theme had not reached yet, mapped onto the glass palette by role.
+   ===================================================================== */
+:root {
+  --nx-tile: rgb(var(--nx-fg-rgb) / 4.5%);
+  --nx-tile-edge: rgb(var(--nx-fg-rgb) / 10%);
+  --nx-tile-hover: rgb(var(--nx-fg-rgb) / 7.5%);
+  --nx-ring-hole: #0b1923;
+  --nx-menu: #0f212c;
+  --nx-tint-info: rgb(var(--nx-accent-rgb) / 9%);
+  --nx-tint-info-edge: rgb(var(--nx-accent-rgb) / 24%);
+  --nx-tint-ok: rgb(53 208 127 / 9%);
+  --nx-tint-ok-edge: rgb(53 208 127 / 26%);
+  --nx-tint-warn: rgb(242 166 90 / 10%);
+  --nx-tint-warn-edge: rgb(242 166 90 / 30%);
+  --nx-tint-bad: rgb(255 107 107 / 9%);
+  --nx-tint-bad-edge: rgb(255 107 107 / 28%);
+}
+html[data-theme="light"] {
+  --nx-tile: rgb(255 255 255 / 70%);
+  --nx-tile-edge: rgb(15 28 36 / 9%);
+  --nx-tile-hover: rgb(15 28 36 / 4%);
+  --nx-ring-hole: #ffffff;
+  --nx-menu: #ffffff;
+  --nx-tint-ok: rgb(35 160 100 / 9%);
+  --nx-tint-warn: rgb(192 102 27 / 9%);
+  --nx-tint-bad: rgb(200 60 60 / 8%);
+}
+
+/* 1. plain tiles, rows and boxes */
+:is(.app, .auth-shell) :is(.resume-screen-counts span, .resume-role-card, button.application-row.student-application-row,
+  .assessment-metrics > div, .assessment-exam-row, .assessment-question-row, .assessment-review-question, .assessment-ai-preview,
+  .assessment-options label, .assessment-question-nav button, .assessment-instructions li, .correction-item, .education-row,
+  .recommendation-item, .skill-group, .manage-actions, .dashboard-event-row, .dashboard-focus-card li, .report-page-card,
+  .report-page-tabs button, .analysis-disclosure, .interview-question, .interview-evidence, .interview-time-note,
+  .candidate-app-tabs, .project-evidence, .requirement-stack, .nice-date-nav, .icon-button, .report-page-content,
+  .app-error-details pre, .auth-resend, .photo-upload-field input[type="file"]) {
+  background: var(--nx-tile) !important;
+  border-color: var(--nx-tile-edge) !important;
+  color: var(--nx-ink-2) !important;
+  box-shadow: inset 0 1px 0 rgb(var(--nx-fg-rgb) / 5%) !important;
+}
+:is(.app, .auth-shell) :is(.resume-role-card, button.application-row.student-application-row, .dashboard-event-row, .report-page-tabs button,
+  .assessment-question-nav button, .assessment-options label, .nice-date-nav, .icon-button, .clickable-row, button.final-result-row,
+  .nice-date-cell, .password-field button) {
+  transition: background-color .2s ease, border-color .2s ease, transform .2s ease;
+}
+:is(.app, .auth-shell) :is(.resume-role-card:hover, button.application-row.student-application-row:hover, .dashboard-event-row:hover,
+  .report-page-tabs button:hover, .assessment-question-nav button:hover, .nice-date-nav:hover, .icon-button:hover,
+  .clickable-row:hover, .clickable-row:focus-visible, button.final-result-row:hover, .nice-date-cell:hover:not(:disabled),
+  .password-field button:hover, .account-avatar-button:hover, .account-avatar-button[aria-expanded="true"]) {
+  background: var(--nx-tile-hover) !important;
+  border-color: rgb(var(--nx-accent-rgb) / 30%) !important;
+}
+/* the counters in the screenshot: big number over a small label */
+.app .resume-screen-counts span {
+  display: grid !important;
+  gap: 4px;
+  padding: 16px 20px !important;
+  border: 1px solid var(--nx-tile-edge) !important;
+  border-radius: 18px !important;
+  font-size: 13px !important;
+  color: var(--nx-muted) !important;
+}
+.app .resume-screen-counts b {
+  font-family: var(--nx-font-display) !important;
+  font-size: 34px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  background: linear-gradient(180deg, var(--nx-ink-strong) 30%, rgb(var(--nx-accent-rgb) / 80%));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+}
+
+/* 2. dropdowns and form controls need a solid surface */
+:is(.app, .auth-shell) :is(.profile-dropdown, .profile-dropdown button, .admin-filter-grid input, .admin-filter-grid select,
+  .nice-date-selectors select, .danger-button) {
+  background: var(--nx-menu) !important;
+  border-color: var(--nx-tile-edge) !important;
+  color: var(--nx-ink) !important;
+}
+.app .profile-dropdown { box-shadow: 0 24px 60px rgb(0 0 0 / 45%) !important; }
+.app .profile-dropdown button:hover { background: var(--nx-tile-hover) !important; }
+.app :is(.profile-dropdown button:last-child:hover, .danger-button:hover) { background: var(--nx-tint-bad) !important; }
+.app .danger-button { color: var(--nx-err-ink) !important; border-color: var(--nx-tint-bad-edge) !important; }
+
+/* 3. informational / highlighted panels: soft accent tint */
+.app :is(.resume-screen-intro, .viz-overview, .report-gradient .viz-overview, .report-overview-card, .assessment-result-hero,
+  .assessment-module .assessment-answer-preview, .assessment-module .assessment-solution, .assessment-caveat) {
+  background: radial-gradient(80% 140% at 0% 0%, var(--nx-tint-info), transparent 70%), var(--nx-tile) !important;
+  border-color: var(--nx-tint-info-edge) !important;
+  color: var(--nx-ink-2) !important;
+}
+/* positive */
+.app :is(.assessment-solution, .assessment-recommendation, .interview-coaching, .assessment-options label.selected, .project-metrics) {
+  background: var(--nx-tint-ok) !important;
+  border-color: var(--nx-tint-ok-edge) !important;
+  color: var(--nx-ink-2) !important;
+}
+/* needs attention */
+.app :is(.assessment-timer, .assessment-grade-form, .assessment-button.review-active, .correction-item .correction-original,
+  .interview-clock.time-up, .viz-overview.is-unqualified) {
+  background: var(--nx-tint-warn) !important;
+  border-color: var(--nx-tint-warn-edge) !important;
+  color: var(--nx-ink-2) !important;
+}
+/* urgent / errors */
+.app :is(.assessment-timer.urgent, .assessment-module .assessment-grade-form, .assessment-module .assessment-button.review-active, .dashboard-focus-card) {
+  background: var(--nx-tint-bad) !important;
+  border-color: var(--nx-tint-bad-edge) !important;
+  color: var(--nx-ink-2) !important;
+}
+.app .assessment-timer { color: var(--nx-warn-ink) !important; }
+.app .assessment-timer.urgent { color: var(--nx-err-ink) !important; }
+
+/* 4. chips, tags and icon badges */
+.app :is(.skill, .assessment-tags span, .application-skill-chips i, .disclosure-count, .upload-small, .event-type-icon,
+  .resume-screen-icon, .help-icon, .assessment-icon, .correction-template code, .analysis-module-tabs button.selected,
+  .report-page-tabs button > span, .assessment-module .assessment-instructions li::before) {
+  background: rgb(var(--nx-accent-rgb) / 11%) !important;
+  border-color: rgb(var(--nx-accent-rgb) / 24%) !important;
+  color: var(--nx-ice) !important;
+}
+
+/* 5. centres of score rings and donuts */
+.app :is(.score-ring > div, .viz-overview-ring > div, .report-score-ring > div, .dashboard-donut > div) {
+  background: var(--nx-ring-hole) !important;
+  box-shadow: inset 0 0 0 1px var(--nx-tile-edge) !important;
+}
+
+/* 6. tracks and table headers */
+.app :is(.assessment-progress, .profile-progress > span, .crop-preview) { background: rgb(var(--nx-fg-rgb) / 9%) !important; }
+.app .evidence-matrix th { background: var(--nx-tile) !important; color: var(--nx-muted) !important; }
+
+/* text inside all of the above follows the theme ink */
+:is(.app, .auth-shell) :is(.resume-screen-counts, .resume-role-card, .student-application-row, .assessment-metrics, .assessment-exam-row,
+  .assessment-question-row, .assessment-review-question, .assessment-ai-preview, .assessment-options, .correction-item, .education-row,
+  .recommendation-item, .skill-group, .manage-actions, .dashboard-event-row, .dashboard-focus-card, .report-page-card, .report-page-content,
+  .analysis-disclosure, .interview-question, .interview-evidence, .interview-time-note, .interview-coaching, .project-evidence,
+  .requirement-stack, .resume-screen-intro, .viz-overview, .report-overview-card, .assessment-result-hero, .assessment-solution,
+  .assessment-recommendation, .assessment-caveat, .assessment-grade-form, .score-ring, .viz-overview-ring, .report-score-ring, .dashboard-donut)
+  :is(h2, h3, h4, b, strong) { color: var(--nx-ink) !important; }
+:is(.app, .auth-shell) :is(.resume-screen-counts, .resume-role-card, .student-application-row, .assessment-metrics, .assessment-exam-row,
+  .assessment-question-row, .assessment-review-question, .assessment-ai-preview, .assessment-options, .correction-item, .education-row,
+  .recommendation-item, .skill-group, .manage-actions, .dashboard-event-row, .dashboard-focus-card, .report-page-card, .report-page-content,
+  .analysis-disclosure, .interview-question, .interview-evidence, .interview-time-note, .interview-coaching, .project-evidence,
+  .requirement-stack, .resume-screen-intro, .viz-overview, .report-overview-card, .assessment-result-hero, .assessment-solution,
+  .assessment-recommendation, .assessment-caveat, .assessment-grade-form)
+  :is(p, small, li, span:not([class*="badge"]):not(.skill), label) { color: var(--nx-ink-soft); }
+.app .resume-screen-counts b { color: transparent !important; }
+.app .resume-screen-counts b { font-variant-numeric: lining-nums tabular-nums; font-feature-settings: "lnum" 1, "tnum" 1; }
+/* the original styles scaled these labels up by mistake (30-36px) */
+.app :is(.skill, .assessment-tags span, .application-skill-chips i, .disclosure-count) {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  padding: 4px 10px !important;
+  border: 1px solid rgb(var(--nx-accent-rgb) / 24%) !important;
+  border-radius: 999px !important;
+}
+.app .upload-small { font-size: 13px !important; padding: 7px 12px !important; border-radius: 999px !important; }
+.app .assessment-timer { font-size: 15px !important; font-weight: 700 !important; padding: 10px 14px !important; border: 1px solid var(--nx-tint-warn-edge) !important; border-radius: 14px !important; }
+.app .resume-screen-counts { display: grid !important; grid-template-columns: repeat(3, minmax(108px, 1fr)); gap: 10px !important; flex: none; }
+@media (max-width: 900px) {
+  .app .resume-screen-intro { flex-direction: column; align-items: stretch !important; }
+  .app .resume-screen-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.app .resume-screen-counts b { font-family: "Karla", ui-sans-serif, sans-serif !important; font-size: 28px !important; font-weight: 700 !important; letter-spacing: -.01em !important; }
+
+/* =====================================================================
+   Choice chips (subjects, topics, assign students): each checkbox becomes
+   a pill you tap on and off; selected pills fill with the accent and show
+   a tick. The field gets a quiet heading instead of the oversized legend.
+   ===================================================================== */
+.app fieldset.assessment-chip-field {
+  margin: 16px 0 !important;
+  padding: 16px !important;
+  border: 1px solid var(--nx-tile-edge) !important;
+  border-radius: 18px !important;
+  background: var(--nx-tile) !important;
+  min-width: 0;
+}
+.app fieldset.assessment-chip-field legend {
+  float: left;
+  width: 100%;
+  margin: 0 0 12px !important;
+  padding: 0 !important;
+  font-family: inherit !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  letter-spacing: .01em !important;
+  line-height: 1.3 !important;
+  color: var(--nx-ink-2) !important;
+}
+.app fieldset.assessment-chip-field legend + * { clear: both; }
+.app fieldset.assessment-chip-field > small { display: block; margin-top: 10px; font-size: 12px !important; color: var(--nx-muted) !important; }
+
+.app .assessment-chip-field .assessment-checkbox-grid {
+  display: flex !important;
+  flex-wrap: wrap;
+  gap: 8px !important;
+}
+.app .assessment-chip-field .assessment-chip-scroll { max-height: 236px; overflow-y: auto; padding: 2px; scrollbar-width: thin; }
+.app .assessment-chip-field .assessment-checkbox-grid label {
+  position: relative;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  margin: 0 !important;
+  padding: 8px 14px 8px 10px !important;
+  border: 1px solid var(--nx-tile-edge);
+  border-radius: 999px;
+  background: rgb(var(--nx-fg-rgb) / 3%);
+  color: var(--nx-ink-2) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color .2s ease, border-color .2s ease, color .2s ease, transform .15s ease, box-shadow .2s ease;
+}
+.app .assessment-chip-field .assessment-checkbox-grid label:hover {
+  border-color: rgb(var(--nx-accent-rgb) / 40%);
+  background: rgb(var(--nx-fg-rgb) / 6%);
+}
+.app .assessment-chip-field .assessment-checkbox-grid label:active { transform: scale(.97); }
+/* the checkbox itself becomes a small round tick */
+.app .assessment-chip-field .assessment-checkbox-grid input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 16px !important;
+  height: 16px !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 1.5px solid rgb(var(--nx-fg-rgb) / 30%) !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  display: grid;
+  place-content: center;
+  cursor: pointer;
+  transition: background-color .2s ease, border-color .2s ease;
+}
+.app .assessment-chip-field .assessment-checkbox-grid input[type="checkbox"]::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  margin-top: -2px;
+  border-left: 2px solid var(--nx-cta-ink);
+  border-bottom: 2px solid var(--nx-cta-ink);
+  rotate: -45deg;
+  scale: 0;
+  transition: scale .2s cubic-bezier(.3, 1.6, .5, 1);
+}
+.app .assessment-chip-field .assessment-checkbox-grid label:has(input:checked) {
+  border-color: rgb(var(--nx-accent-rgb) / 70%);
+  background: rgb(var(--nx-accent-rgb) / 16%);
+  color: var(--nx-ink) !important;
+  box-shadow: 0 0 18px -6px rgb(var(--nx-accent-rgb) / 70%);
+}
+.app .assessment-chip-field .assessment-checkbox-grid input[type="checkbox"]:checked {
+  border-color: rgb(var(--nx-accent-rgb)) !important;
+  background: rgb(var(--nx-accent-rgb)) !important;
+}
+.app .assessment-chip-field .assessment-checkbox-grid input[type="checkbox"]:checked::after { scale: 1; }
+.app .assessment-chip-field .assessment-checkbox-grid label:has(input:focus-visible) { outline: 2px solid rgb(var(--nx-accent-rgb) / 70%); outline-offset: 2px; }
+html[data-theme="light"] .app .assessment-chip-field .assessment-checkbox-grid input[type="checkbox"]::after { border-color: #fff; }
