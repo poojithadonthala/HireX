@@ -2029,3 +2029,35 @@ html[data-theme="light"] {
 .app .assessment-chip-field .assessment-checkbox-grid input[type="checkbox"]:checked::after { scale: 1; }
 .app .assessment-chip-field .assessment-checkbox-grid label:has(input:focus-visible) { outline: 2px solid rgb(var(--nx-accent-rgb) / 70%); outline-offset: 2px; }
 html[data-theme="light"] .app .assessment-chip-field .assessment-checkbox-grid input[type="checkbox"]::after { border-color: #fff; }
+
+/* Question counts on choice chips; chips with no questions are greyed out */
+.app .assessment-chip-field .assessment-checkbox-grid .chip-count {
+  min-width: 22px;
+  margin-left: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(var(--nx-fg-rgb) / 8%);
+  color: var(--nx-muted) !important;
+  font-style: normal;
+  font-size: 11px !important;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  line-height: 1.5;
+  transition: background-color .2s ease, color .2s ease;
+}
+.app .assessment-chip-field .assessment-checkbox-grid label:has(input:checked) .chip-count {
+  background: rgb(var(--nx-accent-rgb) / 28%);
+  color: var(--nx-ink) !important;
+}
+.app .assessment-chip-field .assessment-checkbox-grid label.is-empty:not(:has(input:checked)) {
+  opacity: .42;
+  border-style: dashed;
+  cursor: not-allowed;
+}
+.app .assessment-chip-field .assessment-checkbox-grid label.is-empty:not(:has(input:checked)):hover {
+  border-color: var(--nx-tile-edge);
+  background: rgb(var(--nx-fg-rgb) / 3%);
+}
+.app .assessment-chip-field .assessment-checkbox-grid label.is-empty input { cursor: not-allowed; }
+.app fieldset.assessment-chip-field > small.chip-total { color: var(--nx-ink-soft) !important; }
