@@ -1,0 +1,755 @@
+/*
+  HireX "Nocturne" theme
+  A dark glass theme: teal-night gradients, frosted glass panels, white pill
+  actions, a wide technical face for labels and numbers, and an editorial serif
+  for headings. Loaded last (see main.jsx) so it re-skins the existing
+  style.css + design-system.css without changing any component behaviour.
+*/
+
+:root {
+  --nx-font-body: "Karla", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --nx-font-display: "Cormorant Garamond", "Cormorant", Georgia, serif;
+  --nx-font-tech: "Michroma", "Karla", ui-sans-serif, sans-serif;
+
+  --nx-bg: #07131c;
+  --nx-ink: #edf5f7;
+  --nx-ink-soft: #b4c8ce;
+  --nx-muted: #7f979f;
+  --nx-line: rgb(255 255 255 / 9%);
+  --nx-line-strong: rgb(255 255 255 / 16%);
+  --nx-ice: #9fe7f5;
+  --nx-ice-deep: #5fc6dc;
+  --nx-amber: #f2a65a;
+  --nx-pink: #ff6fae;
+  --nx-green: #7fe3b4;
+  --nx-red: #ff8d98;
+  --nx-glass: linear-gradient(160deg, rgb(52 96 114 / 34%) 0%, rgb(14 32 45 / 58%) 55%, rgb(9 22 32 / 66%) 100%);
+  --nx-glass-solid: linear-gradient(160deg, #183746 0%, #0e2230 60%, #0a1a26 100%);
+  --nx-glass-edge: inset 0 1px 0 rgb(255 255 255 / 8%), inset 0 0 0 1px rgb(255 255 255 / 3%);
+  --nx-shadow: 0 22px 60px rgb(1 8 14 / 48%);
+  --nx-radius: 22px;
+  --nx-radius-sm: 14px;
+
+  /* Re-point the existing design tokens so untouched rules follow along. */
+  --brand-blue: var(--nx-ice-deep);
+  --brand-blue-dark: var(--nx-ice);
+  --brand-navy: var(--nx-ink);
+  --surface: #0f2430;
+  --page: var(--nx-bg);
+  --ink: var(--nx-ink);
+  --muted: var(--nx-muted);
+  --line: var(--nx-line);
+  --soft: rgb(255 255 255 / 5%);
+  --teal: var(--nx-ice);
+  --deep: var(--nx-ink);
+  --mint: rgb(127 227 180 / 12%);
+  --radius-card: var(--nx-radius);
+  --radius-control: 12px;
+  --shadow-card: var(--nx-shadow);
+  --focus-ring: 0 0 0 3px rgb(159 231 245 / 35%);
+
+  font-family: var(--nx-font-body);
+  color: var(--nx-ink);
+  background: var(--nx-bg);
+  color-scheme: dark;
+}
+
+/* ---------- Page atmosphere ---------- */
+html { background: var(--nx-bg); scroll-behavior: smooth; }
+body {
+  font-family: var(--nx-font-body);
+  color: var(--nx-ink) !important;
+  background:
+    radial-gradient(1100px 700px at 8% -12%, rgb(76 146 166 / 38%), transparent 62%),
+    radial-gradient(900px 620px at 104% -6%, rgb(46 78 150 / 30%), transparent 60%),
+    radial-gradient(1200px 520px at 50% 118%, rgb(242 150 86 / 15%), transparent 62%),
+    linear-gradient(180deg, #0d2532 0%, #08161f 46%, #050d14 100%) !important;
+  background-attachment: fixed !important;
+}
+/* star dust + film grain, purely decorative */
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+body::before {
+  opacity: .55;
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 28% 64%, #dff6ff 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 41% 12%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 57% 38%, #cfefff 50%, transparent 51%),
+    radial-gradient(1px 1px at 69% 9%, #fff 50%, transparent 51%),
+    radial-gradient(1.3px 1.3px at 83% 27%, #ffe7c9 50%, transparent 51%),
+    radial-gradient(1px 1px at 93% 58%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 6% 82%, #dff6ff 50%, transparent 51%),
+    radial-gradient(1px 1px at 49% 88%, #fff 50%, transparent 51%),
+    radial-gradient(1.2px 1.2px at 76% 74%, #fff 50%, transparent 51%);
+  background-size: 640px 640px;
+}
+body::after {
+  opacity: .06;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+#root { position: relative; z-index: 1; }
+::selection { background: rgb(159 231 245 / 30%); color: #fff; }
+* { scrollbar-color: rgb(159 231 245 / 22%) transparent; }
+
+/* ---------- Type ---------- */
+.app, .auth-shell, .workspace-loading, .app-error { font-family: var(--nx-font-body); color: var(--nx-ink); }
+.app h1, .workspace-loading h1, .app-error h1 {
+  font-family: var(--nx-font-display) !important;
+  font-weight: 500 !important;
+  font-size: clamp(40px, 4.2vw, 60px) !important;
+  line-height: 1.02 !important;
+  letter-spacing: -.01em !important;
+  color: var(--nx-ink) !important;
+  text-wrap: balance;
+}
+.app h2 {
+  font-family: var(--nx-font-display) !important;
+  font-weight: 600 !important;
+  letter-spacing: -.005em !important;
+  color: var(--nx-ink) !important;
+}
+.app h3 { font-family: var(--nx-font-body) !important; font-weight: 700 !important; color: var(--nx-ink) !important; letter-spacing: -.01em !important; }
+.app h1 > span { color: var(--nx-amber) !important; font-family: var(--nx-font-body); font-size: .55em; vertical-align: .45em; }
+.eyebrow, .app .eyebrow, .app p.eyebrow, .app span.eyebrow, .auth-shell .eyebrow, .workspace-loading .eyebrow, .app-error .eyebrow {
+  font-family: var(--nx-font-tech) !important;
+  font-size: 10px !important;
+  font-weight: 400 !important;
+  letter-spacing: .26em !important;
+  text-transform: uppercase;
+  color: var(--nx-ice) !important;
+  opacity: .85;
+}
+
+/* Readable text on dark glass: default every text element to the light palette,
+   then restore the meaningful colours (badges, notices, errors) further down. */
+.app :is(h4, h5, b, strong, th),
+.auth-shell :is(b, strong) { color: var(--nx-ink); }
+.app :is(p, span, small, label, td, li, dd, dt, em, i, legend, figcaption, summary, option),
+.app .muted, .app .workspace-caption, .app .profile-button-label, .app .metric-top {
+  color: var(--nx-ink-soft);
+}
+.app .muted, .app small, .app .workspace-caption { color: var(--nx-muted); }
+.app .content { color: var(--nx-ink) !important; }
+
+/* ---------- Shell ---------- */
+.app { background: transparent !important; }
+.app .content,
+.content:has(.admin-chart-grid), .content:has(.admin-filter-panel), .content:has(.candidate-directory-table),
+.content:has(.profile-layout), .content:has(.candidate-profile-card), .content:has(.student-dashboard) {
+  background: transparent !important;
+}
+.app .sidebar {
+  background: linear-gradient(180deg, rgb(18 42 56 / 82%) 0%, rgb(9 22 32 / 88%) 100%) !important;
+  border-right: 1px solid var(--nx-line) !important;
+  box-shadow: 18px 0 60px rgb(1 8 14 / 30%) !important;
+  backdrop-filter: blur(22px) saturate(1.15);
+}
+.app .brand { color: var(--nx-ink) !important; font-family: var(--nx-font-display) !important; font-size: 30px !important; font-weight: 600 !important; letter-spacing: .01em; }
+.app .brand > span span, .auth-brand > span span { color: var(--nx-amber) !important; font-style: italic; }
+.brand-mark, .auth-emblem {
+  border-radius: 50% !important;
+  background: radial-gradient(circle at 32% 28%, #f2fdff 0%, #a6e9f6 34%, #3f8fa6 72%, #1c4b5c 100%) !important;
+  color: #07202a !important;
+  font-family: var(--nx-font-display) !important;
+  font-style: italic;
+  font-weight: 600 !important;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 25%), 0 0 26px rgb(159 231 245 / 35%) !important;
+}
+.app .workspace-label, .app .sidebar-group-label {
+  font-family: var(--nx-font-tech) !important;
+  font-size: 9px !important;
+  letter-spacing: .26em !important;
+  color: rgb(159 231 245 / 55%) !important;
+}
+.app .nav-item { color: #a9bec5 !important; border-radius: 12px !important; border-color: transparent !important; font-family: var(--nx-font-body); font-weight: 600 !important; }
+.app .nav-item .nav-label, .app .nav-item span { color: inherit !important; }
+.app .nav-item svg { color: rgb(159 231 245 / 60%) !important; }
+.app .nav-item:hover { background: rgb(255 255 255 / 5%) !important; color: #f2fafc !important; }
+.app .nav-item.active {
+  color: #fff !important;
+  background: linear-gradient(90deg, rgb(159 231 245 / 16%) 0%, rgb(159 231 245 / 3%) 100%) !important;
+  box-shadow: inset 2px 0 0 var(--nx-ice), 0 0 24px rgb(159 231 245 / 8%) !important;
+}
+.app .nav-item.active svg { color: var(--nx-ice) !important; }
+.app .nav-count, .app .nav-soon { background: rgb(255 255 255 / 6%) !important; border-color: var(--nx-line) !important; color: #cfe6ec !important; }
+.app .user-mini { border-top-color: var(--nx-line) !important; }
+.app .user-mini b { color: var(--nx-ink) !important; }
+
+.app .topbar {
+  background: rgb(8 22 32 / 55%) !important;
+  border-bottom: 1px solid var(--nx-line) !important;
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+.app :is(.sidebar-toggle, .close-mobile, .feature-back, .mobile-menu, .notification-control, .profile-button, .top-right > button) {
+  background: rgb(255 255 255 / 5%) !important;
+  border: 1px solid var(--nx-line) !important;
+  color: #d5e7ec !important;
+  box-shadow: none !important;
+}
+.app :is(.sidebar-toggle, .close-mobile, .feature-back, .mobile-menu, .profile-button, .top-right > button):hover:not(:disabled) {
+  background: rgb(255 255 255 / 10%) !important;
+  border-color: rgb(159 231 245 / 35%) !important;
+}
+
+/* ---------- Glass surfaces ---------- */
+.app :is(.panel, .metric, .job-card, .score-card, .viz-card, .dashboard-chart-card, .action-card, .assessment-card,
+  .table-panel, .profile-card, .password-card, .admin-filter-panel, .interview-provider-note, .assessment-bank-picker,
+  .final-analysis-error, .student-signup-fields),
+.crop-dialog, .app-error > section {
+  background: var(--nx-glass) !important;
+  border: 1px solid var(--nx-line) !important;
+  border-radius: var(--nx-radius) !important;
+  box-shadow: var(--nx-glass-edge), var(--nx-shadow) !important;
+  backdrop-filter: blur(18px) saturate(1.15);
+  color: var(--nx-ink);
+}
+/* Nested surfaces stay flatter so depth reads clearly. */
+.app :is(.panel, .viz-card, .dashboard-chart-card, .assessment-card) :is(.panel, .action-card, .table-panel, .metric) {
+  background: rgb(255 255 255 / 3.5%) !important;
+  box-shadow: var(--nx-glass-edge) !important;
+  backdrop-filter: none;
+}
+.app .action-card { position: relative; overflow: hidden; }
+
+/* Stat cards: gauge-style tiles with a soft arc and wide numerals. */
+.app .metric { position: relative; overflow: hidden; isolation: isolate; transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease; }
+.app .metric::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -118%;
+  width: 150%;
+  aspect-ratio: 1;
+  translate: -50% 0;
+  border-radius: 50%;
+  border-top: 1.5px solid rgb(255 255 255 / 26%);
+  background: radial-gradient(closest-side, rgb(159 231 245 / 10%), transparent 70%);
+  z-index: -1;
+  pointer-events: none;
+}
+.app .metric::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 18%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nx-ice);
+  box-shadow: 0 0 12px var(--nx-ice), 0 0 28px rgb(159 231 245 / 60%);
+  opacity: .55;
+  pointer-events: none;
+}
+.app .metric:hover { transform: translateY(-3px); border-color: rgb(159 231 245 / 28%) !important; }
+.app .metric strong {
+  font-family: var(--nx-font-tech) !important;
+  font-weight: 400 !important;
+  letter-spacing: .02em;
+  color: #f4fbfc !important;
+  font-variant-numeric: tabular-nums;
+}
+.app .metric-icon, .app .metric-icon svg { color: var(--nx-ice) !important; }
+.app .metric-icon { background: rgb(159 231 245 / 10%) !important; border: 1px solid rgb(159 231 245 / 18%); border-radius: 12px; }
+
+/* Quote banner: editorial serif line on a night-sky band (ref 2) */
+.app .dashboard-quote {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  color: var(--nx-ink) !important;
+  border: 1px solid var(--nx-line) !important;
+  box-shadow: var(--nx-glass-edge), var(--nx-shadow) !important;
+  background:
+    radial-gradient(70% 140% at 100% 120%, rgb(242 150 86 / 30%), transparent 60%),
+    radial-gradient(60% 120% at 0% -20%, rgb(76 146 166 / 34%), transparent 62%),
+    linear-gradient(120deg, #10293a, #0a1823) !important;
+}
+.app .dashboard-quote.quote-tone-0, .app .dashboard-quote.quote-tone-2 {
+  background:
+    radial-gradient(70% 140% at 100% 120%, rgb(159 231 245 / 22%), transparent 60%),
+    radial-gradient(60% 120% at 0% -20%, rgb(76 146 166 / 34%), transparent 62%),
+    linear-gradient(120deg, #10293a, #0a1823) !important;
+}
+.app .dashboard-quote p {
+  font-family: var(--nx-font-display) !important;
+  font-style: italic;
+  font-weight: 500 !important;
+  letter-spacing: -.005em !important;
+  color: var(--nx-ink) !important;
+  text-wrap: balance;
+}
+.app .dashboard-quote small { color: var(--nx-amber) !important; opacity: .9; }
+.app .dashboard-quote .eyebrow { color: var(--nx-ice) !important; }
+.app .dashboard-summary-cards > div {
+  background: var(--nx-glass) !important;
+  border: 1px solid var(--nx-line) !important;
+  border-radius: var(--nx-radius) !important;
+  box-shadow: var(--nx-glass-edge), var(--nx-shadow) !important;
+}
+.app .dashboard-summary-cards > div strong, .app .dashboard-summary-cards > div b {
+  font-family: var(--nx-font-tech) !important;
+  font-weight: 400 !important;
+  color: #f4fbfc !important;
+}
+.app .dashboard-summary-cards > div > span:first-child { font-size: 13px !important; font-weight: 600 !important; letter-spacing: .02em; color: var(--nx-ink-soft) !important; }
+.app .dashboard-quote p { font-size: clamp(24px, 2.4vw, 34px) !important; line-height: 1.25 !important; }
+.app .avatar-slot { background: rgb(255 255 255 / 4%) !important; border-color: rgb(159 231 245 / 35%) !important; }
+.app :is(.job-symbol, .action-symbol) { background: rgb(159 231 245 / 10%) !important; border: 1px solid rgb(159 231 245 / 20%); color: var(--nx-ice) !important; }
+.app :is(.job-symbol, .action-symbol) svg { color: var(--nx-ice) !important; }
+.app :is(.bar, .progress, .viz-track) { background: rgb(255 255 255 / 7%) !important; }
+.app :is(.bar, .progress) i { background: linear-gradient(90deg, var(--nx-ice-deep), var(--nx-ice)) !important; box-shadow: 0 0 14px rgb(159 231 245 / 40%); }
+
+/* ---------- Buttons ---------- */
+.app .primary, .auth-shell .primary, .workspace-loading .primary, .app-error .primary, .crop-dialog .primary {
+  background: #f3fbfd !important;
+  color: #07202a !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  font-weight: 700 !important;
+  box-shadow: 0 10px 32px rgb(159 231 245 / 22%), inset 0 -2px 0 rgb(7 32 42 / 8%) !important;
+}
+.app .primary *, .auth-shell .primary *, .crop-dialog .primary * { color: #07202a !important; }
+.app .primary:hover:not(:disabled), .auth-shell .primary:hover:not(:disabled), .crop-dialog .primary:hover:not(:disabled) {
+  background: #ffffff !important;
+  box-shadow: 0 12px 40px rgb(159 231 245 / 38%), inset 0 -2px 0 rgb(7 32 42 / 8%) !important;
+  transform: translateY(-1px);
+}
+.app button:active:not(:disabled), .auth-shell button:active:not(:disabled) { transform: scale(.98); }
+
+.app .secondary, .auth-shell .secondary, .workspace-loading .secondary, .crop-dialog .secondary,
+.app .nice-select-trigger, .app .assessment-button.secondary, .app label.secondary.photo-upload {
+  background: rgb(255 255 255 / 5%) !important;
+  border: 1px solid var(--nx-line-strong) !important;
+  color: #e0f1f5 !important;
+  box-shadow: none !important;
+}
+.app .secondary *, .auth-shell .secondary * { color: inherit !important; }
+.app .secondary { border-radius: 999px !important; }
+.app .secondary:hover:not(:disabled), .auth-shell .secondary:hover:not(:disabled), .app .nice-select-trigger:hover {
+  background: rgb(255 255 255 / 10%) !important;
+  border-color: rgb(159 231 245 / 45%) !important;
+}
+.app :is(.text-button, .candidate-link, .link-button), .auth-link, .auth-switch button { color: var(--nx-ice) !important; }
+
+/* Generic segmented tabs (assessment tabs etc.) */
+.app :is(.assessment-tabs, .tabs) { background: rgb(255 255 255 / 4%) !important; border: 1px solid var(--nx-line) !important; border-radius: 999px !important; }
+.app :is(.assessment-tabs, .tabs) button { color: #a9bec5 !important; background: transparent !important; border-radius: 999px !important; }
+.app :is(.assessment-tabs, .tabs) button.active { background: #f3fbfd !important; color: #07202a !important; }
+
+/* ---------- Form labels ---------- */
+.app :is(.assessment-card, .panel, .profile-form, .admin-filter-panel) label { color: #c7d9de !important; }
+.app :is(.assessment-card, .panel) label small, .app .assessment-help { color: var(--nx-muted) !important; }
+
+/* ---------- Form controls ---------- */
+.app :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea),
+.auth-shell :is(input:not([type=checkbox]):not([type=radio]), select, textarea),
+.crop-dialog input:not([type=range]) {
+  background: rgb(3 12 19 / 55%) !important;
+  border: 1px solid rgb(255 255 255 / 12%) !important;
+  color: var(--nx-ink) !important;
+  border-radius: 12px !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%) !important;
+}
+.app :is(input, textarea)::placeholder, .auth-shell :is(input, textarea)::placeholder { color: rgb(200 222 228 / 42%) !important; }
+.app :is(input, select, textarea):focus, .auth-shell :is(input, select, textarea):focus {
+  border-color: rgb(159 231 245 / 70%) !important;
+  box-shadow: 0 0 0 4px rgb(159 231 245 / 13%), 0 0 26px rgb(159 231 245 / 14%) !important;
+  outline: 0;
+}
+.app input[readonly], .auth-shell .auth-input-readonly { background: rgb(255 255 255 / 4%) !important; color: var(--nx-ink-soft) !important; }
+.app, .auth-shell { accent-color: var(--nx-ice); }
+.app option, .auth-shell option { background: #0d2330; color: var(--nx-ink); }
+.app .nice-select-menu, .app .nice-date-menu, .app [role=listbox], .app [role=dialog]:not(.crop-backdrop) {
+  background: var(--nx-glass-solid) !important;
+  border: 1px solid var(--nx-line-strong) !important;
+  box-shadow: var(--nx-shadow) !important;
+  color: var(--nx-ink);
+}
+.app .nice-select-option { background: transparent !important; color: var(--nx-ink-soft) !important; }
+.app .nice-select-option:hover, .app .nice-select-option.active { background: rgb(159 231 245 / 10%) !important; color: #fff !important; }
+
+/* ---------- Modals ---------- */
+.modal-backdrop { background: rgb(2 8 14 / 72%) !important; backdrop-filter: blur(6px); }
+.app .modal {
+  background: var(--nx-glass-solid) !important;
+  border: 1px solid var(--nx-line-strong) !important;
+  border-radius: 26px !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 40px 120px rgb(0 0 0 / 60%) !important;
+  color: var(--nx-ink);
+}
+.app :is(.modal-head, .modal-actions, .modal-body) { background: transparent !important; border-color: var(--nx-line) !important; }
+.app .modal-head h2, .app .modal-head h1 { color: var(--nx-ink) !important; }
+.app .modal-close { background: rgb(255 255 255 / 6%) !important; border: 1px solid var(--nx-line-strong) !important; color: var(--nx-ink) !important; border-radius: 50% !important; }
+.app .modal-close:hover { background: rgb(255 255 255 / 12%) !important; }
+
+/* ---------- Tables ---------- */
+.app table { border-color: var(--nx-line) !important; }
+.app th {
+  background: rgb(255 255 255 / 3%) !important;
+  color: rgb(159 231 245 / 80%) !important;
+  font-family: var(--nx-font-tech) !important;
+  font-size: 9px !important;
+  font-weight: 400 !important;
+  letter-spacing: .18em !important;
+  text-transform: uppercase;
+  border-color: var(--nx-line) !important;
+}
+.app td { border-color: var(--nx-line) !important; font-size: 14.5px !important; color: var(--nx-ink-soft) !important; vertical-align: middle; }
+.app td :is(b, strong) { font-size: 15px !important; color: var(--nx-ink) !important; }
+.app td :is(span, small, div) { font-size: inherit; }
+.app tbody tr:hover td { background: rgb(159 231 245 / 4%) !important; }
+
+/* ---------- Status colours (kept meaningful on dark) ---------- */
+.app .badge { background: rgb(255 255 255 / 7%) !important; border: 1px solid var(--nx-line-strong) !important; color: #dbeef2 !important; border-radius: 8px !important; }
+.app .badge.green, .app .badge.success { background: rgb(127 227 180 / 12%) !important; border-color: rgb(127 227 180 / 30%) !important; color: var(--nx-green) !important; }
+.app .badge.blue { background: rgb(159 231 245 / 12%) !important; border-color: rgb(159 231 245 / 30%) !important; color: var(--nx-ice) !important; }
+.app .badge.amber { background: rgb(242 166 90 / 14%) !important; border-color: rgb(242 166 90 / 32%) !important; color: #f7c58e !important; }
+.app .badge.red, .app .badge.rejected { background: rgb(255 141 152 / 12%) !important; border-color: rgb(255 141 152 / 30%) !important; color: var(--nx-red) !important; }
+.app .badge * { color: inherit !important; }
+
+.app :is(.error, .manage-error, .final-analysis-error .error), .auth-shell .error, .workspace-loading .error, .error.auth-message {
+  background: rgb(255 95 120 / 10%) !important;
+  border: 1px solid rgb(255 95 120 / 30%) !important;
+  color: #ffc1c8 !important;
+  border-radius: 14px !important;
+}
+.app .error *, .auth-shell .error * { color: inherit !important; }
+.app :is(.success, .success-notice, .notice, .notice.info), .auth-info {
+  background: rgb(127 227 180 / 9%) !important;
+  border: 1px solid rgb(127 227 180 / 24%) !important;
+  color: #c3f3dc !important;
+  border-radius: 14px !important;
+}
+.app :is(.success, .success-notice, .notice) * , .auth-info * { color: inherit !important; }
+.app :is(.stale-analysis-notice, .assessment-alert, .interview-notice) {
+  background: rgb(242 166 90 / 10%) !important;
+  border: 1px solid rgb(242 166 90 / 28%) !important;
+  color: #f8d2a8 !important;
+}
+.app :is(.stale-analysis-notice, .assessment-alert, .interview-notice) * { color: inherit !important; }
+.app .avatar { background: radial-gradient(circle at 30% 25%, #d9f7fd, #6fbfd3 70%) !important; color: #07202a !important; }
+.app .avatar * { color: #07202a !important; }
+.crop-backdrop { background: rgb(2 8 14 / 72%) !important; backdrop-filter: blur(6px); }
+
+/* ---------- Workspace loading / error pages ---------- */
+.workspace-loading { background: transparent !important; color: var(--nx-ink) !important; }
+.workspace-loading p, .app-error p { color: var(--nx-ink-soft) !important; }
+.loading-mark { color: var(--nx-ice) !important; }
+
+/* =====================================================================
+   Sign-in: night-sky editorial landing
+   ===================================================================== */
+.auth-shell {
+  position: relative;
+  min-height: 100dvh !important;
+  display: grid !important;
+  grid-template-rows: auto auto 1fr;
+  justify-items: center;
+  align-items: start !important;
+  padding: 26px clamp(18px, 4vw, 56px) 40px !important;
+  background: transparent !important;
+  overflow: hidden;
+  isolation: isolate;
+}
+/* horizon glow + distant ridge line */
+.auth-shell::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 46vh;
+  z-index: -1;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 220' preserveAspectRatio='none'%3E%3Cpath d='M0 150 C120 120 210 96 330 118 C430 136 500 84 610 92 C720 100 780 140 900 126 C1010 114 1080 70 1200 86 C1300 100 1370 128 1440 118 L1440 220 L0 220Z' fill='%23061019'/%3E%3Cpath d='M0 178 C160 150 280 168 420 158 C560 148 640 176 800 170 C960 164 1080 140 1220 152 C1320 160 1390 172 1440 168 L1440 220 L0 220Z' fill='%23040b11'/%3E%3C/svg%3E") bottom / 100% 48% no-repeat,
+    radial-gradient(60% 70% at 50% 100%, rgb(242 150 86 / 34%) 0%, rgb(190 92 120 / 14%) 38%, transparent 72%);
+}
+/* slow dotted orbit behind the wordmark */
+.auth-shell::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 4%;
+  width: min(78vw, 980px);
+  aspect-ratio: 1;
+  translate: -50% 0;
+  z-index: -1;
+  border-radius: 50%;
+  border: 1px dashed rgb(159 231 245 / 14%);
+  box-shadow: inset 0 0 120px rgb(76 146 166 / 12%);
+  animation: nx-orbit 140s linear infinite;
+  pointer-events: none;
+}
+@keyframes nx-orbit { to { rotate: 360deg; } }
+
+.auth-shell .auth-nav {
+  width: min(1180px, 100%);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 18px;
+}
+.auth-nav-group { display: flex; gap: clamp(16px, 3vw, 40px); }
+.auth-nav-group:last-child { justify-content: flex-end; }
+.auth-nav-group span { color: var(--nx-ink-soft) !important; font-size: 13px !important; font-weight: 500; letter-spacing: .02em !important; }
+.auth-emblem { width: 46px; height: 46px; display: grid; place-items: center; font-size: 24px; line-height: 1; }
+
+.auth-shell .auth-wordmark {
+  margin: clamp(8px, 2vh, 22px) 0 0 !important;
+  font-family: var(--nx-font-display) !important;
+  font-weight: 500 !important;
+  font-size: clamp(92px, 14vw, 216px) !important;
+  line-height: .86 !important;
+  letter-spacing: -.02em !important;
+  text-align: center;
+  background: linear-gradient(180deg, #ffffff 0%, #e2f1f5 46%, rgb(196 222 230 / 38%) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  filter: drop-shadow(0 18px 50px rgb(76 146 166 / 35%));
+  user-select: none;
+}
+.auth-shell .auth-wordmark span {
+  font-style: italic;
+  background: linear-gradient(180deg, #ffe0b0 0%, #f2a65a 60%, #c86f4a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+}
+
+.auth-shell .auth-layout {
+  width: min(1180px, 100%) !important;
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 460px) !important;
+  gap: clamp(28px, 5vw, 72px) !important;
+  align-items: end !important;
+  align-self: end;
+  margin-top: clamp(8px, 2vh, 24px);
+}
+.auth-hero .auth-brand { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.auth-shell .auth-hero { position: relative; padding: 0 0 8px !important; }
+.auth-shell .auth-hero .eyebrow { margin: 0 0 14px !important; }
+.auth-shell .auth-hero h2 {
+  font-family: var(--nx-font-display) !important;
+  font-style: italic;
+  font-weight: 500 !important;
+  font-size: clamp(34px, 3.4vw, 48px) !important;
+  line-height: 1.05 !important;
+  color: var(--nx-ink) !important;
+  max-width: 15ch;
+  margin: 0 0 14px !important;
+}
+.auth-shell .auth-hero-copy { color: var(--nx-ink-soft) !important; font-size: 15px !important; max-width: 46ch; line-height: 1.7 !important; }
+.auth-shell .auth-hero-points {
+  counter-reset: nx-step;
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px !important;
+  margin-top: 28px !important;
+  max-width: 560px;
+}
+.auth-shell .auth-hero-points span {
+  counter-increment: nx-step;
+  display: grid !important;
+  gap: 8px !important;
+  color: var(--nx-ink-soft) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  line-height: 1.45 !important;
+  padding-top: 12px;
+  border-top: 1px solid var(--nx-line-strong);
+}
+.auth-shell .auth-hero-points span::before {
+  content: "0" counter(nx-step);
+  font-family: var(--nx-font-tech);
+  font-size: 20px;
+  color: #f4fbfc;
+  letter-spacing: .04em;
+}
+.auth-shell .auth-hero-points svg { display: none !important; }
+
+/* gauge tile from the reference: label, arc, wide numerals */
+.auth-shell .auth-gauge {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  width: 210px;
+  margin-top: 26px;
+  padding: 14px 16px 16px;
+  border-radius: 20px;
+  background: var(--nx-glass);
+  border: 1px solid var(--nx-line-strong);
+  box-shadow: var(--nx-glass-edge), var(--nx-shadow);
+  backdrop-filter: blur(16px);
+}
+.auth-shell .auth-gauge::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 46px;
+  width: 170%;
+  aspect-ratio: 1;
+  translate: -50% 0;
+  border-radius: 50%;
+  border-top: 1.5px solid rgb(255 255 255 / 30%);
+  z-index: -1;
+}
+.auth-shell .auth-gauge::after {
+  content: "";
+  position: absolute;
+  left: 58%;
+  top: 41px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #d8ff8a;
+  box-shadow: 0 0 14px #d8ff8a;
+}
+.auth-gauge-label { display: block; color: var(--nx-ink-soft) !important; font-size: 11px !important; letter-spacing: .04em !important; }
+.auth-shell .auth-gauge b {
+  display: block;
+  margin-top: 40px;
+  text-align: center;
+  font-family: var(--nx-font-tech);
+  font-weight: 400;
+  font-size: 30px;
+  color: #f4fbfc;
+}
+.auth-shell .auth-gauge small {
+  display: inline !important;
+  margin: 0 0 0 2px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  font-size: 12px !important;
+  vertical-align: .9em;
+  color: var(--nx-ink-soft) !important;
+}
+
+/* sign-in card: dark glass with a neon pink-to-ice edge */
+.auth-shell .auth-card {
+  position: relative;
+  background: linear-gradient(160deg, rgb(46 88 106 / 40%) 0%, rgb(12 28 40 / 72%) 60%, rgb(8 20 30 / 80%) 100%) !important;
+  border: 1px solid rgb(255 255 255 / 12%) !important;
+  border-radius: 28px !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), 0 34px 90px rgb(1 8 14 / 55%) !important;
+  backdrop-filter: blur(24px) saturate(1.2);
+}
+.auth-shell .auth-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(140deg, rgb(255 111 174 / 75%) 0%, rgb(255 111 174 / 0%) 32%, rgb(159 231 245 / 0%) 62%, rgb(159 231 245 / 80%) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.auth-shell .auth-card h1 {
+  font-family: var(--nx-font-display) !important;
+  font-weight: 500 !important;
+  font-size: 40px !important;
+  line-height: 1.05 !important;
+  color: var(--nx-ink) !important;
+  letter-spacing: -.005em !important;
+}
+.auth-shell .auth-card .eyebrow { margin: 0 0 12px !important; }
+.auth-shell .auth-lead, .auth-shell p.muted.auth-lead, .auth-shell .muted, .auth-shell .auth-note { color: var(--nx-ink-soft) !important; }
+.auth-shell .auth-lead b, .auth-shell .muted b { color: var(--nx-ink) !important; }
+.auth-shell .auth-form label, .auth-shell label { color: #c7d9de !important; font-weight: 500 !important; }
+.auth-shell .auth-form input, .auth-shell .auth-form select, .auth-shell .auth-form textarea { height: 50px !important; min-height: 50px !important; }
+.auth-shell .auth-form textarea { height: auto !important; min-height: 96px !important; }
+.auth-shell .auth-submit {
+  position: relative;
+  height: 52px !important;
+  min-height: 52px !important;
+  padding: 0 64px 0 24px !important;
+  justify-content: flex-start !important;
+  text-align: left;
+  font-size: 15px !important;
+}
+.auth-shell .auth-submit::after {
+  content: "\203A";
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(160deg, #d8f6fc, #a7e6f3);
+  color: #07202a;
+  font-size: 24px;
+  line-height: 1;
+  padding-bottom: 3px;
+  transition: transform .25s ease;
+}
+.auth-shell .auth-submit:hover:not(:disabled)::after { transform: translate(3px, -50%); }
+.auth-shell .auth-google, .auth-shell .secondary.full {
+  height: 50px !important;
+  min-height: 50px !important;
+  border-radius: 999px !important;
+  background: rgb(255 255 255 / 5%) !important;
+  border: 1px solid var(--nx-line-strong) !important;
+  color: #e0f1f5 !important;
+}
+.auth-shell .auth-google:hover:not(:disabled) { background: rgb(255 255 255 / 10%) !important; border-color: rgb(159 231 245 / 45%) !important; }
+.auth-shell .auth-divider { color: var(--nx-muted) !important; }
+.auth-shell .auth-divider::before, .auth-shell .auth-divider::after { background: var(--nx-line-strong) !important; }
+.auth-shell .auth-switch { color: var(--nx-ink-soft) !important; }
+.auth-shell .auth-meta, .auth-shell small { border-top-color: var(--nx-line) !important; color: var(--nx-muted) !important; }
+.auth-shell .auth-foot { color: rgb(200 222 228 / 45%) !important; }
+.auth-shell .student-signup-fields { background: rgb(255 255 255 / 3%) !important; border-color: var(--nx-line) !important; }
+.auth-shell .student-signup-fields h2 { font-family: var(--nx-font-display) !important; color: var(--nx-ink) !important; }
+
+/* Single-column pages (email verification) */
+.auth-shell.auth-shell-single { grid-template-rows: 1fr; align-items: center !important; }
+.auth-shell.auth-shell-single .auth-layout { grid-template-columns: minmax(0, 480px) !important; justify-content: center; margin-top: 0; align-self: center; }
+.auth-shell.auth-shell-single .auth-brand { color: var(--nx-ink) !important; font-family: var(--nx-font-display) !important; font-weight: 600 !important; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 980px) {
+  .auth-shell .auth-layout { grid-template-columns: 1fr !important; max-width: 620px !important; margin-top: 8px; }
+  .auth-shell .auth-hero { order: 2; }
+  .auth-shell .auth-panel { order: 1; }
+  .auth-nav-group span:nth-child(2) { display: none; }
+}
+@media (max-width: 640px) {
+  .auth-shell { padding: 18px 16px 32px !important; }
+  .auth-nav-group span { font-size: 12px !important; }
+  .auth-shell .auth-wordmark { font-size: 27vw !important; }
+  .auth-shell .auth-card { padding: 26px 20px 22px !important; border-radius: 24px !important; }
+  .auth-shell .auth-card h1 { font-size: 34px !important; }
+  .auth-shell .auth-hero-points { grid-template-columns: 1fr; }
+  .app h1 { font-size: 38px !important; }
+}
+@media (max-width: 900px) {
+  .app .sidebar { background: linear-gradient(180deg, #12303f 0%, #091822 100%) !important; }
+}
+/* Pre-existing layout fixes, needed for the pill buttons and phone rail */
+.app .welcome > .primary, .app .page-title > .primary {
+  width: auto !important;
+  min-width: max-content;
+  height: 44px;
+  padding: 0 20px !important;
+  font-size: 14px !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  /* design-system.css reserves a 72px icon rail here; style.css slid it off-screen, leaving an empty strip */
+  .app .sidebar { transform: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-shell::after { animation: none; }
+  .app .metric, .app .primary, .auth-shell .auth-submit::after { transition: none !important; }
+}
