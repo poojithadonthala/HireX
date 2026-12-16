@@ -688,7 +688,17 @@ def _attempt_summary(db: Session, attempt: AssessmentAttempt, *, admin: bool = F
 @router.get("/subjects")
 def list_subjects(db: Session = Depends(get_db), user: User = Depends(current_user)):
     _ = user
-    return [_subject_json(row) | {"topics": [_topic_json(topic) for topic in db.query(AssessmentTopic).filter_by(subject_id=row.id, active=True).order_by(AssessmentTopic.name).all()]} for row in db.query(AssessmentSubject).filter_by(active=True).order_by(AssessmentSubject.category, AssessmentSubject.name).all()]
+    # Active-question counts let the practice form show which subjects and topics can be used.
+    active = AssessmentQuestion.active.is_(True)
+    by_subject = dict(db.query(AssessmentQuestion.subject_id, func.count(AssessmentQuestion.id)).filter(active).group_by(AssessmentQuestion.subject_id).all())
+    by_topic = dict(db.query(AssessmentQuestion.topic_id, func.count(AssessmentQuestion.id)).filter(active).group_by(AssessmentQuestion.topic_id).all())
+    return [
+        _subject_json(row) | {
+            "question_count": by_subject.get(row.id, 0),
+            "topics": [_topic_json(topic) | {"question_count": by_topic.get(topic.id, 0)} for topic in db.query(AssessmentTopic).filter_by(subject_id=row.id, active=True).order_by(AssessmentTopic.name).all()],
+        }
+        for row in db.query(AssessmentSubject).filter_by(active=True).order_by(AssessmentSubject.category, AssessmentSubject.name).all()
+    ]
 
 
 @router.post("/subjects")
