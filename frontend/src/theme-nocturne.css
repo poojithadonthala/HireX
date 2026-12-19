@@ -2061,3 +2061,53 @@ html[data-theme="light"] .app .assessment-chip-field .assessment-checkbox-grid i
 }
 .app .assessment-chip-field .assessment-checkbox-grid label.is-empty input { cursor: not-allowed; }
 .app fieldset.assessment-chip-field > small.chip-total { color: var(--nx-ink-soft) !important; }
+
+/* Practice form: live "questions match" line, quick fix and inline error above Start */
+.app .practice-pool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 4px 0 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--nx-tint-info-edge);
+  border-radius: 14px;
+  background: var(--nx-tint-info);
+  color: var(--nx-ink-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.app .practice-pool b { color: var(--nx-ink); font-variant-numeric: tabular-nums; }
+.app .practice-pool.is-short { border-color: var(--nx-tint-warn-edge); background: var(--nx-tint-warn); }
+.app .practice-pool .practice-pool-fix {
+  margin-left: auto;
+  padding: 6px 14px !important;
+  min-height: 0 !important;
+  width: auto !important;
+  border: 1px solid rgb(var(--nx-accent-rgb) / 60%) !important;
+  border-radius: 999px !important;
+  background: rgb(var(--nx-accent-rgb) / 16%) !important;
+  color: var(--nx-ink) !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background-color .2s ease, transform .15s ease;
+}
+.app .practice-pool .practice-pool-fix:hover { background: rgb(var(--nx-accent-rgb) / 28%) !important; }
+.app .practice-pool .practice-pool-fix:active { transform: scale(.97); }
+.app .practice-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--nx-tint-bad-edge);
+  border-radius: 14px;
+  background: var(--nx-tint-bad);
+  color: var(--nx-ink) !important;
+  font-size: 13px !important;
+  line-height: 1.45;
+}
+.app .practice-error svg { flex: none; margin-top: 2px; color: rgb(var(--nx-bad-rgb, 240 110 110)); }
+.app form.assessment-card > button.assessment-button.primary:disabled { opacity: .5; cursor: not-allowed; }

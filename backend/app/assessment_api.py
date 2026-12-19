@@ -991,11 +991,8 @@ def my_assessments(db: Session = Depends(get_db), user: User = Depends(current_u
     return {"available": available, "attempts": [_attempt_summary(db, attempt) for attempt in attempts]}
 
 
-@router.post("/practice")
-def create_practice(request: dict[str, Any], db: Session = Depends(get_db), user: User = Depends(current_user)):
-    if user.role != "student": raise HTTPException(403, "Independent practice is available to student accounts.")
-    count = int(request.get("question_count") or 10)
-    if not 1 <= count <= 50: raise HTTPException(422, "Choose between 1 and 50 practice questions.")
+def _practice_pool_query(db: Session, request: dict[str, Any]):
+    """Active questions matching a practice request's subject, topic, category and difficulty choices."""
     difficulty = str(request.get("difficulty") or "medium").lower()
     if difficulty != "mixed" and difficulty not in DIFFICULTIES: raise HTTPException(422, "Choose easy, medium, hard, or mixed difficulty.")
     query = db.query(AssessmentQuestion).filter(AssessmentQuestion.active.is_(True))
@@ -1005,7 +1002,22 @@ def create_practice(request: dict[str, Any], db: Session = Depends(get_db), user
     if topic_ids: query = query.filter(AssessmentQuestion.topic_id.in_([int(item) for item in topic_ids]))
     if request.get("category"): query = query.filter(func.lower(AssessmentQuestion.category) == str(request["category"]).lower())
     if difficulty != "mixed": query = query.filter_by(difficulty=difficulty)
-    available = query.all()
+    return query
+
+
+@router.post("/practice/preview")
+def preview_practice(request: dict[str, Any], db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """How many questions the current practice choices match, so the form can warn before starting."""
+    _ = user
+    return {"available": _practice_pool_query(db, request).count()}
+
+
+@router.post("/practice")
+def create_practice(request: dict[str, Any], db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if user.role != "student": raise HTTPException(403, "Independent practice is available to student accounts.")
+    count = int(request.get("question_count") or 10)
+    if not 1 <= count <= 50: raise HTTPException(422, "Choose between 1 and 50 practice questions.")
+    available = _practice_pool_query(db, request).all()
     if len(available) < count:
         raise HTTPException(422, f"Only {len(available)} matching questions are available. Reduce the count or broaden your subject/topic selection.")
     selected = random.sample(available, count)
