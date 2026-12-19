@@ -40,6 +40,13 @@ def _add_user_columns(conn: Connection, columns: list[tuple[str, str]]) -> None:
             conn.exec_driver_sql(f'ALTER TABLE users ADD COLUMN "{name}" {sql_type}')
 
 
+def _add_table_columns(conn: Connection, table: str, columns: list[tuple[str, str]]) -> None:
+    present = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info('{table}')").fetchall()}
+    for name, sql_type in columns:
+        if name not in present:
+            conn.exec_driver_sql(f'ALTER TABLE "{table}" ADD COLUMN "{name}" {sql_type}')
+
+
 def _v1_core_tables(conn: Connection) -> None:
     _create_selected_tables(conn, {
         'users', 'jobs', 'applications', 'resumes', 'ats_results', 'password_reset_codes',
@@ -87,6 +94,15 @@ def _v6_auth_abuse_and_session_revocation(conn: Connection) -> None:
     _create_selected_tables(conn, {'auth_rate_limits'})
 
 
+def _v7_hiring_pipeline(conn: Connection) -> None:
+    _add_table_columns(conn, 'applications', [
+        ('decision', 'VARCHAR(20)'), ('decision_at', 'DATETIME'), ('decided_by', 'INTEGER REFERENCES users(id)'),
+        ('phone', 'VARCHAR(40)'), ('experience_summary', 'TEXT'), ('cover_letter', 'TEXT'),
+        ('portfolio_url', 'VARCHAR(500)'), ('availability', 'VARCHAR(120)'),
+    ])
+    _create_selected_tables(conn, {'hr_interviews', 'notifications'})
+
+
 MIGRATIONS = (
     Migration(1, 'core_tables', _v1_core_tables),
     Migration(2, 'profile_fields_and_indexes', _v2_profile_fields_and_indexes),
@@ -94,6 +110,7 @@ MIGRATIONS = (
     Migration(4, 'assessment_tables', _v4_assessment_tables),
     Migration(5, 'interview_tables', _v5_interview_tables),
     Migration(6, 'auth_abuse_and_session_revocation', _v6_auth_abuse_and_session_revocation),
+    Migration(7, 'hiring_pipeline', _v7_hiring_pipeline),
 )
 LATEST_VERSION = MIGRATIONS[-1].version
 

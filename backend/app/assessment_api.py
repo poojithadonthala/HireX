@@ -29,6 +29,7 @@ from .assessment_models import (
 )
 from .auth import current_user, require_admin
 from .database import Application, Job, User, get_db
+from .notifications_api import notify, notify_many
 from .services.assessment_service import (
     DIFFICULTIES,
     QUESTION_TYPES,
@@ -624,6 +625,10 @@ def _submit_attempt(db: Session, attempt: AssessmentAttempt, exam: AssessmentExa
         return
     attempt.submitted_at = _now()
     _calculate_attempt(db, attempt, exam)
+    if not exam.is_practice:
+        student = db.get(User, attempt.user_id)
+        notify(db, exam.created_by, "Assessment submitted",
+               f"{student.name if student else 'A student'} submitted “{exam.title}”.", "assessments")
     db.commit()
     db.refresh(attempt)
 
@@ -946,13 +951,32 @@ def publish_exam(exam_id: int, db: Session = Depends(get_db), user: User = Depen
     issues = _publish_validation(db, exam)
     if issues: raise HTTPException(422, {"message": "Review the examination before publishing.", "issues": issues})
     exam.status = "published"; exam.published_at = _now()
+    if not exam.is_practice:
+        notify_many(db, _exam_audience_ids(db, exam), "New assessment available",
+                    f"“{exam.title}” is now available. Open Assessments to see its schedule and start it.", "assessments")
     db.commit()
     return _exam_json(db, exam)
+
+
+def _exam_audience_ids(db: Session, exam: AssessmentExam) -> list[int]:
+    """Students who can take a published exam, matching the access rules in _can_access_exam."""
+    if exam.audience == "selected":
+        return [row.user_id for row in db.query(AssessmentAssignment.user_id).filter_by(exam_id=exam.id).all()]
+    if exam.audience == "job":
+        if not exam.job_id:
+            return []
+        return [row.student_id for row in db.query(Application.student_id).filter_by(job_id=exam.job_id).all()]
+    return [row.id for row in db.query(User.id).filter_by(role="student").all()]
 
 
 @router.post("/exams/{exam_id}/release-answers")
 def release_exam_answers(exam_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin)):
     exam = _exam_or_404(db, exam_id)
+    if not exam.answers_released:
+        finished = db.query(AssessmentAttempt.user_id).filter(
+            AssessmentAttempt.exam_id == exam.id, AssessmentAttempt.status.in_(["submitted", "pending_review"])).all()
+        notify_many(db, [row.user_id for row in finished], "Assessment solutions released",
+                    f"Solutions for “{exam.title}” are now available in your completed tests.", "assessments")
     exam.answers_released = True
     db.commit()
     return {"message": "Solutions released to students who completed this assessment."}

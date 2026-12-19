@@ -7,10 +7,11 @@ from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from pathlib import Path
 from dotenv import load_dotenv
-from datetime import datetime, date, time, timedelta
+from datetime import datetime, date, time, timedelta, timezone
+from typing import Literal
 from uuid import uuid4
 from email.message import EmailMessage
-from urllib.parse import urlencode, quote
+from urllib.parse import urlencode, quote, urlsplit
 from urllib.request import Request as UrlRequest, urlopen
 from jose import jwt, JWTError
 import base64, hashlib, hmac, json, re, io, os, secrets, smtplib, ssl
@@ -20,13 +21,15 @@ import textwrap
 # import (notably auth.py, which reads HIREX_SECRET at module initialization).
 load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
 
-from .database import get_db, User, Job, Application, Resume, ATSResult, PasswordResetCode, EmailVerificationCode, OAuthLoginState
+from .database import get_db, User, Job, Application, Resume, ATSResult, PasswordResetCode, EmailVerificationCode, OAuthLoginState, HRInterview, CLOSED_DECISIONS
 from .auth import hash_password, verify_password, token_for, current_user, require_admin
 from .auth_protection import auth_rate_limit
 from .config import validate_runtime_config
 from .services.scoring import analyze
 from .assessment_api import router as assessment_router
 from .interview_api import router as interview_router
+from .interview_models import InterviewSession
+from .notifications_api import router as notifications_router, notify
 
 RUNTIME_ENV=validate_runtime_config()
 app=FastAPI(title='HireX ATS API', version='1.0.0', docs_url=None if RUNTIME_ENV=='production' else '/docs', redoc_url=None if RUNTIME_ENV=='production' else '/redoc', openapi_url=None if RUNTIME_ENV=='production' else '/openapi.json')
@@ -35,6 +38,7 @@ cors_origins=[origin.strip().rstrip('/') for origin in os.getenv('HIREX_CORS_ORI
 app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_credentials=False, allow_methods=['*'], allow_headers=['*'])
 app.include_router(assessment_router)
 app.include_router(interview_router)
+app.include_router(notifications_router)
 UPLOADS=Path(__file__).resolve().parents[1]/'uploads'; UPLOADS.mkdir(exist_ok=True)
 class Registration(BaseModel):
     name:str=Field(min_length=2,max_length=120); email:EmailStr; password:str=Field(min_length=8,max_length=128); department:str=Field(min_length=1,max_length=120); register_number:str=Field(min_length=1,max_length=80)
@@ -55,6 +59,12 @@ class PasswordResetRequest(BaseModel): email:EmailStr
 class PasswordResetConfirm(BaseModel): email:EmailStr; otp:str=Field(min_length=6,max_length=6,pattern=r'^\d{6}$'); new_password:str=Field(min_length=8,max_length=128); confirm_password:str
 class EmailVerificationConfirm(BaseModel): email:EmailStr; otp:str=Field(min_length=6,max_length=6,pattern=r'^\d{6}$')
 class GoogleCodeExchange(BaseModel): code:str=Field(min_length=20,max_length=256)
+class ApplicationDetailsInput(BaseModel):
+    phone:str|None=Field(default=None,max_length=40); experience_summary:str|None=Field(default=None,max_length=4000); cover_letter:str|None=Field(default=None,max_length=5000)
+    portfolio_url:str|None=Field(default=None,max_length=500); availability:str|None=Field(default=None,max_length=120)
+class DecisionInput(BaseModel): decision:Literal['shortlisted','rejected','hired']
+class HRInterviewInput(BaseModel):
+    starts_at:datetime; ends_at:datetime; meeting_url:str=Field(min_length=1,max_length=500); note:str=Field(default='',max_length=1000)
 
 def user_json(u,include_private=False):
     result={'id':u.id,'name':u.name,'email':u.email,'role':u.role,'admin_type':u.admin_type,'department':u.department,'register_number':u.register_number,'photo_url':f'/api/profile/photo?v={Path(u.profile_photo).name}' if u.profile_photo else None}
@@ -89,7 +99,17 @@ def _analysis_details(application):
     else:
         details['analyzed_qualification_status']=details.get('qualification_status',application.result.qualification_status)
     return details
+DECISION_LABELS={'shortlisted':'Shortlisted','rejected':'Not selected','hired':'Hired'}
+def _utc_iso(value): return value.isoformat()+'Z' if value else None
+def hr_interview_json(row):
+    if not row: return None
+    return {'starts_at':_utc_iso(row.starts_at),'ends_at':_utc_iso(row.ends_at),'meeting_url':row.meeting_url,'note':row.note or '','cancelled':row.cancelled_at is not None,'updated_at':_utc_iso(row.updated_at)}
 def app_json(a):
+    return {**_app_core_json(a),
+            'decision':a.decision,'decision_label':DECISION_LABELS.get(a.decision),'decision_at':_utc_iso(a.decision_at),'closed':a.decision in CLOSED_DECISIONS,
+            'details':{'phone':a.phone,'experience_summary':a.experience_summary,'cover_letter':a.cover_letter,'portfolio_url':a.portfolio_url,'availability':a.availability},
+            'hr_interview':hr_interview_json(a.hr_interview)}
+def _app_core_json(a):
     details=_analysis_details(a) if a.result else None
     stale=bool(details and details['is_stale'])
     return {'id':a.id,'student_id':a.student_id,'student_name':a.student.name,'student_email':a.student.email,'department':a.student.department,'register_number':a.student.register_number,'photo_url':'/api/profile/photo' if a.student.profile_photo else None,'job_id':a.job_id,'job_title':a.job.title,'analysis_job_title':(details or {}).get('job_context',{}).get('title',a.job.title),'status':'Reanalysis Required' if stale else a.status,'current_stage':'ATS Reanalysis Required' if stale else a.current_stage,'created_at':a.created_at.isoformat(),'score':None if stale else (a.result.overall_score if a.result else None),'historical_score':a.result.overall_score if stale else None,'qualification_status':'STALE' if stale else (a.result.qualification_status if a.result else 'Pending'),'analysis_stale':stale,'has_resume':bool(a.resume),'assessment_at':a.result.created_at.isoformat() if a.result else None}
@@ -462,15 +482,76 @@ def delete_job(jid:int,db:Session=Depends(get_db),u:User=Depends(require_admin))
     j=db.get(Job,jid)
     if not j: raise HTTPException(404,'Job not found')
     j.active=False; db.commit(); return {'ok':True}
+def _application_details(data):
+    """Trimmed optional application details; blank answers are stored as empty (NULL)."""
+    if data is None: return {}
+    values={key:(value.strip() or None) if isinstance(value,str) else value for key,value in data.model_dump().items()}
+    phone=values.get('phone')
+    if phone and (not re.fullmatch(r'[0-9+()\-.\s]+',phone) or not 6<=sum(ch.isdigit() for ch in phone)<=15):
+        raise HTTPException(422,'Enter a valid phone number (6 to 15 digits).')
+    url=values.get('portfolio_url')
+    if url:
+        parts=urlsplit(url)
+        if parts.scheme not in ('http','https') or not parts.hostname or parts.username or parts.password:
+            raise HTTPException(422,'Enter a portfolio link that starts with http:// or https://.')
+    return values
 @app.post('/api/applications')
-def apply(job_id:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
+def apply(job_id:int,data:ApplicationDetailsInput|None=None,db:Session=Depends(get_db),u:User=Depends(current_user)):
     if u.role!='student': raise HTTPException(403,'Candidate access required')
-    if not db.get(Job,job_id) or not db.get(Job,job_id).active: raise HTTPException(404,'Job not found')
+    job=db.get(Job,job_id)
+    if not job or not job.active: raise HTTPException(404,'Job not found')
     if db.query(Application).filter_by(student_id=u.id,job_id=job_id).first(): raise HTTPException(409,'You have already applied for this job.')
-    a=Application(student_id=u.id,job_id=job_id); db.add(a); db.commit(); db.refresh(a); return {'id':a.id,'message':'Application submitted. Upload a resume to begin screening.'}
+    a=Application(student_id=u.id,job_id=job_id,**_application_details(data)); db.add(a)
+    notify(db,job.created_by,'New application',f'{u.name} applied for {job.title}.','applications')
+    db.commit(); db.refresh(a); return {'id':a.id,'message':'Application submitted. Upload a resume to begin screening.'}
 def owned(a,u):
     if not a: raise HTTPException(404,'Application not found')
     if u.role!='admin' and a.student_id!=u.id: raise HTTPException(403,'You can only access your own application.')
+def ensure_open(a):
+    if a.decision in CLOSED_DECISIONS: raise HTTPException(409,f'This application is closed ({DECISION_LABELS[a.decision]}).')
+def _admin_application(db,aid):
+    a=db.get(Application,aid)
+    if not a: raise HTTPException(404,'Application not found')
+    return a
+@app.post('/api/applications/{aid}/decision')
+def decide_application(aid:int,data:DecisionInput,db:Session=Depends(get_db),u:User=Depends(require_admin)):
+    a=_admin_application(db,aid); ensure_open(a)
+    if a.decision==data.decision: return app_json(a)
+    now=datetime.utcnow(); a.decision=data.decision; a.decision_at=now; a.decided_by=u.id
+    if data.decision=='rejected':
+        # A rejected candidate should not be able to join interviews that have not started yet.
+        db.query(InterviewSession).filter_by(application_id=a.id,status='scheduled').update({InterviewSession.status:'cancelled'},synchronize_session=False)
+        if a.hr_interview and a.hr_interview.cancelled_at is None: a.hr_interview.cancelled_at=now; a.hr_interview.updated_at=now
+    notify(db,a.student_id,'Application update',f'Your application for {a.job.title} is now marked “{DECISION_LABELS[data.decision]}”.','applications')
+    db.commit(); db.refresh(a); return app_json(a)
+def _as_utc(value): return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+def _google_meet_url(value):
+    url=value.strip(); parts=urlsplit(url)
+    if parts.scheme!='https' or (parts.hostname or '').lower()!='meet.google.com' or parts.port or parts.username or parts.password or len(parts.path.strip('/'))<3:
+        raise HTTPException(422,'Enter a Google Meet link that starts with https://meet.google.com/.')
+    return url
+@app.put('/api/applications/{aid}/hr-interview')
+def schedule_hr_interview(aid:int,data:HRInterviewInput,db:Session=Depends(get_db),u:User=Depends(require_admin)):
+    a=_admin_application(db,aid); ensure_open(a)
+    url=_google_meet_url(data.meeting_url); starts=_as_utc(data.starts_at); ends=_as_utc(data.ends_at); now=datetime.utcnow()
+    if starts<=now: raise HTTPException(422,'Choose a start time in the future.')
+    if starts>now+timedelta(days=365): raise HTTPException(422,'Choose a start time within the next year.')
+    if ends<=starts: raise HTTPException(422,'The end time must be after the start time.')
+    if ends-starts>timedelta(hours=8): raise HTTPException(422,'An HR interview can last at most 8 hours.')
+    row=a.hr_interview; is_new=row is None or row.cancelled_at is not None
+    if row is None:
+        row=HRInterview(application_id=a.id,candidate_id=a.student_id,created_by=u.id,starts_at=starts,ends_at=ends,meeting_url=url,note=data.note.strip(),created_at=now,updated_at=now); db.add(row)
+    else:
+        row.starts_at=starts; row.ends_at=ends; row.meeting_url=url; row.note=data.note.strip(); row.cancelled_at=None; row.updated_at=now
+    notify(db,a.student_id,'HR interview invitation' if is_new else 'HR interview updated',f'{a.job.title}: live HR interview on Google Meet. Open your application for the time and meeting link.','applications')
+    db.commit(); db.refresh(a); return app_json(a)
+@app.delete('/api/applications/{aid}/hr-interview')
+def cancel_hr_interview(aid:int,db:Session=Depends(get_db),u:User=Depends(require_admin)):
+    a=_admin_application(db,aid); row=a.hr_interview
+    if not row or row.cancelled_at is not None: raise HTTPException(404,'There is no active HR interview to cancel.')
+    now=datetime.utcnow(); row.cancelled_at=now; row.updated_at=now
+    notify(db,a.student_id,'HR interview cancelled',f'The live HR interview for {a.job.title} has been cancelled.','applications')
+    db.commit(); db.refresh(a); return app_json(a)
 @app.get('/api/applications/my')
 def my_apps(db:Session=Depends(get_db),u:User=Depends(current_user)):
     q=db.query(Application)
@@ -481,7 +562,7 @@ def application(aid:int,db:Session=Depends(get_db),u:User=Depends(current_user))
     a=db.get(Application,aid); owned(a,u); return app_json(a)
 @app.post('/api/resumes/upload')
 def upload(application_id:int=Form(...),file:UploadFile=File(...),db:Session=Depends(get_db),u:User=Depends(current_user)):
-    a=db.get(Application,application_id); owned(a,u)
+    a=db.get(Application,application_id); owned(a,u); ensure_open(a)
     if a.student_id!=u.id and u.role!='admin': raise HTTPException(403,'You can only upload to your application.')
     ext=Path(file.filename or '').suffix.lower()
     if ext not in ['.pdf','.docx'] or file.content_type not in ['application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/octet-stream']: raise HTTPException(400,'Please upload a PDF or DOCX resume.')
@@ -506,7 +587,7 @@ def upload(application_id:int=Form(...),file:UploadFile=File(...),db:Session=Dep
     res=Resume(student_id=a.student_id,application_id=application_id,filename=Path(file.filename).name,file_path=str(path),extracted_text=text); db.add(res); a.status='Resume uploaded'; db.commit(); return {'filename':res.filename,'characters':len(text),'status':'Resume processed'}
 @app.post('/api/ats/analyze/{aid}')
 def screen(aid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
-    a=db.get(Application,aid); owned(a,u)
+    a=db.get(Application,aid); owned(a,u); ensure_open(a)
     if not a.resume: raise HTTPException(400,'Upload a resume before starting analysis.')
     j=db.get(Job,a.job_id); total,detail=analyze(a.resume.extracted_text,j)
     detail['job_context']={**detail.get('job_context',{}),**_job_criteria_snapshot(j),'criteria_hash':_job_criteria_hash(j)}
