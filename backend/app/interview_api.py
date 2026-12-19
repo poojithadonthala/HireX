@@ -1,5 +1,4 @@
 import json
-import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -14,7 +13,7 @@ from .auth import current_user, require_admin
 from .database import CLOSED_DECISIONS, Application, ATSResult, Job, Resume, User, get_db
 from .interview_models import InterviewEvent, InterviewSession, InterviewTurn
 from .notifications_api import notify
-from .services.interview_service import evaluate_answer, next_question, provider_status
+from .services.interview_service import evaluate_answer, next_question, provider_status, strip_contact_details
 
 router = APIRouter(prefix="/api/interviews", tags=["AI interviews"])
 VIDEO_DIR = Path(__file__).resolve().parents[1] / "uploads" / "interviews"
@@ -100,9 +99,7 @@ def _context(db: Session, application: Application) -> dict:
     for item in coverage_targets:
         unique_targets.setdefault((item["type"], item["name"].casefold()), item)
     coverage_targets = list(unique_targets.values())
-    resume_text = resume.extracted_text
-    resume_text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[email removed]", resume_text)
-    resume_text = re.sub(r"(?<!\w)(?:\+?\d[\d ().-]{7,}\d)(?!\w)", "[phone removed]", resume_text)
+    resume_text = strip_contact_details(resume.extracted_text)
     return {
         "role": job.title, "job_description": job.description,
         "required_skills": job.required_skills.splitlines(), "preferred_skills": job.optional_skills.splitlines(),

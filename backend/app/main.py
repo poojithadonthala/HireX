@@ -26,9 +26,14 @@ from .auth import hash_password, verify_password, token_for, current_user, requi
 from .auth_protection import auth_rate_limit
 from .config import validate_runtime_config
 from .services.scoring import analyze
+from .services.documents import extract_document_text
 from .assessment_api import router as assessment_router
 from .interview_api import router as interview_router
-from .interview_models import InterviewSession
+from .interview_models import InterviewSession, InterviewTurn
+from .assessment_models import AssessmentAttempt
+from .practice_models import PracticeInterview
+from .student_tools_api import router as student_tools_router
+from .services.readiness import compute_readiness
 from .notifications_api import router as notifications_router, notify
 
 RUNTIME_ENV=validate_runtime_config()
@@ -39,6 +44,7 @@ app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_credentials
 app.include_router(assessment_router)
 app.include_router(interview_router)
 app.include_router(notifications_router)
+app.include_router(student_tools_router)
 UPLOADS=Path(__file__).resolve().parents[1]/'uploads'; UPLOADS.mkdir(exist_ok=True)
 class Registration(BaseModel):
     name:str=Field(min_length=2,max_length=120); email:EmailStr; password:str=Field(min_length=8,max_length=128); department:str=Field(min_length=1,max_length=120); register_number:str=Field(min_length=1,max_length=80)
@@ -571,14 +577,7 @@ def upload(application_id:int=Form(...),file:UploadFile=File(...),db:Session=Dep
     if not data: raise HTTPException(400,'Unable to read this resume. Please upload a valid PDF or DOCX file.')
     safe=f'{u.id}_{application_id}_{datetime.utcnow().timestamp():.0f}{ext}'; path=UPLOADS/safe; path.write_bytes(data)
     try:
-        if ext=='.pdf':
-            from pypdf import PdfReader
-            from io import BytesIO
-            text='\n'.join(p.extract_text() or '' for p in PdfReader(BytesIO(data)).pages)
-        else:
-            from docx import Document
-            from io import BytesIO
-            doc=Document(BytesIO(data)); text='\n'.join(p.text for p in doc.paragraphs)+'\n'+'\n'.join(' '.join(c.text for row in t.rows for c in row.cells) for t in doc.tables)
+        text=extract_document_text(data,ext)
         if len(text.strip())<30: raise ValueError('empty')
     except Exception:
         path.unlink(missing_ok=True); raise HTTPException(400,'Unable to read this resume. Please upload a valid PDF or DOCX file.')
@@ -601,6 +600,40 @@ def get_result(aid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
     a=db.get(Application,aid); owned(a,u)
     if not a.result: raise HTTPException(404,'Analysis is not available yet.')
     return {'application_id':aid,'score':a.result.overall_score,**_analysis_details(a)}
+@app.get('/api/student-tools/readiness')
+def placement_readiness(db:Session=Depends(get_db),u:User=Depends(current_user)):
+    """The student's own readiness indicator from results already in HireX. Not available to recruiters."""
+    if u.role!='student': raise HTTPException(403,'Placement readiness is shown to students for their own results.')
+    def decoded(value,default):
+        try: return json.loads(value) if value else default
+        except (TypeError,ValueError): return default
+    current=[]
+    for a in db.query(Application).filter_by(student_id=u.id).all():
+        if not a.result: continue
+        details=_analysis_details(a)
+        if not details['is_stale']: current.append((a,details))
+    latest=max(current,key=lambda item:item[0].result.created_at,default=None)
+    attempts=(db.query(AssessmentAttempt).filter(AssessmentAttempt.user_id==u.id,AssessmentAttempt.status=='submitted')
+              .order_by(AssessmentAttempt.submitted_at.desc()).limit(20).all())
+    weak=[]
+    for attempt in attempts:
+        for topic in (decoded(attempt.result_json,{}) or {}).get('weak_topics') or []:
+            if isinstance(topic,str) and topic not in weak: weak.append(topic)
+    interview_scores=[]
+    sessions=(db.query(InterviewSession).filter_by(candidate_id=u.id,status='completed')
+              .order_by(InterviewSession.completed_at.desc()).limit(20).all())
+    for session in sessions:
+        scores=[evaluation['score'] for turn in db.query(InterviewTurn).filter_by(session_id=session.id).all()
+                if isinstance((evaluation:=decoded(turn.evaluation_json,{}) or {}).get('score'),(int,float))]
+        if scores: interview_scores.append(sum(scores)/len(scores))
+    practice=(db.query(PracticeInterview).filter_by(user_id=u.id,status='completed')
+              .order_by(PracticeInterview.completed_at.desc()).limit(20).all())
+    interview_scores.extend(score for row in practice if isinstance(score:=(decoded(row.summary_json,{}) or {}).get('overall_score'),(int,float)))
+    return compute_readiness(resume_score=latest[0].result.overall_score if latest else None,
+                             resume_job_title=latest[0].job.title if latest else None,
+                             missing_skills=((latest[1].get('missing_skills') or {}).get('critical') or []) if latest else [],
+                             assessment_percentages=[attempt.percentage for attempt in attempts if attempt.percentage is not None],
+                             weak_topics=weak,interview_scores=interview_scores)
 def admin_application_query(db,department=None,register_number=None,search=None,job_id=None,status=None,min_score=None,max_score=None,date_from=None,date_to=None):
     q=db.query(Application).join(User,Application.student_id==User.id).join(Job,Application.job_id==Job.id).outerjoin(ATSResult,ATSResult.application_id==Application.id)
     if department: q=q.filter(func.lower(User.department)==department.lower())

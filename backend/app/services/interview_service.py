@@ -10,6 +10,12 @@ from fastapi import HTTPException
 from .ai_provider import build_chat_request, extract_chat_text, llm_config, post_json
 
 
+def strip_contact_details(text: str) -> str:
+    """Remove email addresses and phone numbers before resume text is sent to an AI provider."""
+    text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[email removed]", text or "")
+    return re.sub(r"(?<!\w)(?:\+?\d[\d ().-]{7,}\d)(?!\w)", "[phone removed]", text)
+
+
 def provider_status() -> dict:
     try:
         cfg = llm_config(feature="AI interviews")

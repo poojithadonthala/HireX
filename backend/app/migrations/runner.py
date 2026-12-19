@@ -12,6 +12,7 @@ from sqlalchemy.engine import Connection
 from ..database import Base, engine
 from .. import assessment_models as _assessment_models  # register assessment tables
 from .. import interview_models as _interview_models  # register interview tables
+from .. import practice_models as _practice_models  # register practice interview tables
 
 
 class MigrationError(RuntimeError):
@@ -110,6 +111,10 @@ def _v8_assessment_coding_adaptive_monitoring(conn: Connection) -> None:
     _create_selected_tables(conn, {'assessment_attempt_events'})
 
 
+def _v9_student_practice_interviews(conn: Connection) -> None:
+    _create_selected_tables(conn, {'practice_interviews', 'practice_interview_turns'})
+
+
 MIGRATIONS = (
     Migration(1, 'core_tables', _v1_core_tables),
     Migration(2, 'profile_fields_and_indexes', _v2_profile_fields_and_indexes),
@@ -119,6 +124,7 @@ MIGRATIONS = (
     Migration(6, 'auth_abuse_and_session_revocation', _v6_auth_abuse_and_session_revocation),
     Migration(7, 'hiring_pipeline', _v7_hiring_pipeline),
     Migration(8, 'assessment_coding_adaptive_monitoring', _v8_assessment_coding_adaptive_monitoring),
+    Migration(9, 'student_practice_interviews', _v9_student_practice_interviews),
 )
 LATEST_VERSION = MIGRATIONS[-1].version
 

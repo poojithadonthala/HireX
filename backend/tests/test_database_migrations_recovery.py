@@ -82,6 +82,15 @@ class DatabaseMigrationTests(unittest.TestCase):
             row = conn.execute(text('SELECT prompt,question_type,coding_json FROM assessment_questions WHERE id=4')).one()
         self.assertEqual(tuple(row), ('Synthetic legacy question', 'single_choice', '{}'))
 
+    def test_practice_interview_migration_adds_tables_and_keeps_users(self):
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')
+            conn.exec_driver_sql("INSERT INTO users (id,name,email,password_hash,role) VALUES (9,'Synthetic Student','practice.migration@example.test','x','student')")
+        self.assertEqual(run_migrations(self.engine), LATEST_VERSION)
+        self.assertTrue({'practice_interviews', 'practice_interview_turns'} <= set(inspect(self.engine).get_table_names()))
+        with self.engine.connect() as conn:
+            self.assertEqual(conn.execute(text('SELECT name FROM users WHERE id=9')).scalar_one(), 'Synthetic Student')
+
     def test_failed_unique_index_migration_does_not_record_partial_version_and_can_retry(self):
         with self.engine.begin() as conn:
             conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')
