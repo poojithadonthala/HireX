@@ -1,5 +1,5 @@
 from datetime import datetime, date
-from sqlalchemy import create_engine, String, Integer, Float, Boolean, DateTime, Date, ForeignKey, Text, UniqueConstraint
+from sqlalchemy import create_engine, String, Integer, Float, Boolean, DateTime, Date, ForeignKey, Text, UniqueConstraint, Index
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, mapped_column, Mapped, relationship
 from pathlib import Path
 import os
@@ -97,6 +97,9 @@ class Job(Base):
     created_by: Mapped[int]=mapped_column(ForeignKey('users.id'))
     created_at: Mapped[datetime]=mapped_column(DateTime, default=datetime.utcnow)
 
+DECISIONS=('shortlisted','rejected','hired')
+CLOSED_DECISIONS=frozenset({'rejected','hired'})
+
 class Application(Base):
     __tablename__='applications'
     id: Mapped[int]=mapped_column(primary_key=True)
@@ -105,10 +108,21 @@ class Application(Base):
     status: Mapped[str]=mapped_column(String(40), default='Applied')
     current_stage: Mapped[str]=mapped_column(String(40), default='ATS Screening')
     created_at: Mapped[datetime]=mapped_column(DateTime, default=datetime.utcnow)
+    # Recruiter decision, kept apart from `status`, which the ATS pipeline rewrites on upload/analysis.
+    decision: Mapped[str]=mapped_column(String(20), nullable=True)
+    decision_at: Mapped[datetime]=mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[int]=mapped_column(ForeignKey('users.id'), nullable=True)
+    # Optional details the candidate gives when applying.
+    phone: Mapped[str]=mapped_column(String(40), nullable=True)
+    experience_summary: Mapped[str]=mapped_column(Text, nullable=True)
+    cover_letter: Mapped[str]=mapped_column(Text, nullable=True)
+    portfolio_url: Mapped[str]=mapped_column(String(500), nullable=True)
+    availability: Mapped[str]=mapped_column(String(120), nullable=True)
     student: Mapped['User']=relationship(foreign_keys=[student_id])
     job: Mapped['Job']=relationship(foreign_keys=[job_id])
     resume: Mapped['Resume']=relationship(back_populates='application', uselist=False)
     result: Mapped['ATSResult']=relationship(back_populates='application', uselist=False)
+    hr_interview: Mapped['HRInterview']=relationship(back_populates='application', uselist=False)
 
 class Resume(Base):
     __tablename__='resumes'
@@ -130,4 +144,32 @@ class ATSResult(Base):
     qualification_status: Mapped[str]=mapped_column(String(30))
     created_at: Mapped[datetime]=mapped_column(DateTime, default=datetime.utcnow)
     application: Mapped[Application]=relationship(back_populates='result')
+
+class HRInterview(Base):
+    """A live HR interview the recruiter runs outside HireX (Google Meet); HireX stores and shows the invitation."""
+    __tablename__='hr_interviews'
+    id: Mapped[int]=mapped_column(primary_key=True)
+    application_id: Mapped[int]=mapped_column(ForeignKey('applications.id'), unique=True)
+    candidate_id: Mapped[int]=mapped_column(ForeignKey('users.id'), index=True)
+    created_by: Mapped[int]=mapped_column(ForeignKey('users.id'))
+    starts_at: Mapped[datetime]=mapped_column(DateTime)
+    ends_at: Mapped[datetime]=mapped_column(DateTime)
+    meeting_url: Mapped[str]=mapped_column(String(500))
+    note: Mapped[str]=mapped_column(Text, default='')
+    cancelled_at: Mapped[datetime]=mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime]=mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime]=mapped_column(DateTime, default=datetime.utcnow)
+    application: Mapped[Application]=relationship(back_populates='hr_interview')
+
+class Notification(Base):
+    """In-app notice for one user. `link` names an app area (applications, interviews, assessments), not a URL."""
+    __tablename__='notifications'
+    __table_args__=(Index('ix_notifications_user_created','user_id','created_at'),)
+    id: Mapped[int]=mapped_column(primary_key=True)
+    user_id: Mapped[int]=mapped_column(ForeignKey('users.id'))
+    title: Mapped[str]=mapped_column(String(160))
+    body: Mapped[str]=mapped_column(Text, default='')
+    link: Mapped[str]=mapped_column(String(40), default='')
+    read_at: Mapped[datetime]=mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime]=mapped_column(DateTime, default=datetime.utcnow)
 

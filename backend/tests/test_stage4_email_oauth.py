@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import serialization
 from app import main
 from app.auth import token_for
 from app.database import Base, get_db, User, EmailVerificationCode, OAuthLoginState
-from app.migrations.runner import run_migrations
+from app.migrations.runner import LATEST_VERSION, run_migrations
 
 
 def b64u(value):
@@ -123,7 +123,7 @@ class AuthVerificationOAuthTests(unittest.TestCase):
             with legacy_engine.begin() as connection:
                 connection.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), created_at DATETIME)')
                 connection.exec_driver_sql("INSERT INTO users (id,name,email,password_hash,role) VALUES (1,'Synthetic Legacy','legacy@example.com','not-a-real-hash','admin')")
-            self.assertEqual(run_migrations(legacy_engine),6)
+            self.assertEqual(run_migrations(legacy_engine),LATEST_VERSION)
             with legacy_engine.connect() as connection:
                 row=connection.exec_driver_sql('SELECT email_verified,google_sub FROM users WHERE id=1').one()
                 self.assertEqual(row,(0,None))

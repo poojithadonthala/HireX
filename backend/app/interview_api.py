@@ -11,8 +11,9 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from .auth import current_user, require_admin
-from .database import Application, ATSResult, Job, Resume, User, get_db
+from .database import CLOSED_DECISIONS, Application, ATSResult, Job, Resume, User, get_db
 from .interview_models import InterviewEvent, InterviewSession, InterviewTurn
+from .notifications_api import notify
 from .services.interview_service import evaluate_answer, next_question, provider_status
 
 router = APIRouter(prefix="/api/interviews", tags=["AI interviews"])
@@ -155,6 +156,8 @@ def schedule(data: ScheduleInput, db: Session = Depends(get_db), user: User = De
     application = db.get(Application, data.application_id)
     if not application:
         raise HTTPException(404, "Application not found.")
+    if application.decision in CLOSED_DECISIONS:
+        raise HTTPException(409, "This application is closed, so no interview can be scheduled.")
     context = _context(db, application)
     scheduled = data.scheduled_at
     if scheduled.tzinfo:
@@ -171,6 +174,10 @@ def schedule(data: ScheduleInput, db: Session = Depends(get_db), user: User = De
                            duration_minutes=data.duration_minutes, grace_minutes=data.grace_minutes,
                            context_json=json.dumps(context, ensure_ascii=False))
     db.add(row)
+    job = db.get(Job, application.job_id)
+    notify(db, application.student_id, "AI interview scheduled",
+           f"Your {'HR' if data.interview_type == 'hr' else 'technical'} AI interview for {job.title if job else 'your application'} "
+           "is scheduled. Open AI Interviews to see the time and joining window.", "interviews")
     db.commit()
     db.refresh(row)
     return _json(row, db)
@@ -369,6 +376,11 @@ def complete(session_id: str, db: Session = Depends(get_db), user: User = Depend
         raise HTTPException(409, "Finish or submit the current answer before ending the interview.")
     row.status = "completed"
     row.completed_at = datetime.utcnow()
+    application = db.get(Application, row.application_id)
+    job = db.get(Job, application.job_id) if application else None
+    notify(db, row.created_by, "Interview completed",
+           f"{user.name} completed the {'HR' if row.interview_type == 'hr' else 'technical'} interview"
+           f"{' for ' + job.title if job else ''}. It is ready for review.", "interviews")
     db.commit()
     return _json(row, db, detail=True)
 

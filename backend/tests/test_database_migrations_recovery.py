@@ -40,6 +40,8 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.assertIn('assessment_exams', tables)
         self.assertIn('interview_sessions', tables)
         self.assertIn('auth_rate_limits', tables)
+        self.assertIn('hr_interviews', tables)
+        self.assertIn('notifications', tables)
 
     def test_existing_user_data_is_preserved_and_email_verification_defaults_false(self):
         with self.engine.begin() as conn:
@@ -50,6 +52,22 @@ class DatabaseMigrationTests(unittest.TestCase):
         with self.engine.connect() as conn:
             row = conn.execute(text('SELECT id,name,email,role,register_number,email_verified,google_sub,token_version FROM users WHERE id=91')).one()
         self.assertEqual(tuple(row), (91, 'Synthetic Legacy', 'legacy@example.com', 'admin', 'LEGACY-91', 0, None, 0))
+
+    def test_hiring_pipeline_migration_keeps_existing_applications(self):
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')
+            conn.exec_driver_sql('CREATE TABLE jobs (id INTEGER PRIMARY KEY, title VARCHAR(160), description TEXT, minimum_score INTEGER, required_skills TEXT, optional_skills TEXT, active BOOLEAN, created_by INTEGER, created_at DATETIME)')
+            conn.exec_driver_sql("CREATE TABLE applications (id INTEGER PRIMARY KEY, student_id INTEGER, job_id INTEGER, status VARCHAR(40), current_stage VARCHAR(40), created_at DATETIME)")
+            conn.exec_driver_sql("INSERT INTO users (id,name,email,password_hash,role) VALUES (5,'Synthetic Student','s@example.com','hash','student')")
+            conn.exec_driver_sql("INSERT INTO jobs (id,title,description,minimum_score,required_skills,optional_skills,active,created_by) VALUES (7,'Role','d',60,'Python','',1,5)")
+            conn.exec_driver_sql("INSERT INTO applications (id,student_id,job_id,status,current_stage) VALUES (11,5,7,'Qualified','Aptitude Assessment')")
+        self.assertEqual(run_migrations(self.engine), LATEST_VERSION)
+        columns = {column['name'] for column in inspect(self.engine).get_columns('applications')}
+        self.assertTrue({'decision', 'decision_at', 'decided_by', 'phone', 'experience_summary', 'cover_letter', 'portfolio_url', 'availability'} <= columns)
+        self.assertTrue({'hr_interviews', 'notifications'} <= set(inspect(self.engine).get_table_names()))
+        with self.engine.connect() as conn:
+            row = conn.execute(text('SELECT status,current_stage,decision,phone FROM applications WHERE id=11')).one()
+        self.assertEqual(tuple(row), ('Qualified', 'Aptitude Assessment', None, None))
 
     def test_failed_unique_index_migration_does_not_record_partial_version_and_can_retry(self):
         with self.engine.begin() as conn:
