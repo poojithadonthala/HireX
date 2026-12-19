@@ -112,6 +112,20 @@ class CodeRunnerTests(unittest.TestCase):
         self.assertEqual(result["results"][1]["status"], "Not run (compilation failed)")
         self.assertEqual(result["passed"], 0)
 
+    def test_busy_runner_refuses_instead_of_queueing_forever(self):
+        def never_called(request, timeout):
+            raise AssertionError("Judge0 must not be called while every run slot is taken")
+
+        taken = [code_runner._run_slots.acquire(blocking=False) for _ in range(code_runner.MAX_CONCURRENT_RUNS)]
+        try:
+            self.assertTrue(all(taken))
+            with patch.dict(os.environ, JUDGE0), self.assertRaises(code_runner.CodeRunnerUnavailable) as busy:
+                code_runner.run_tests("python", "print(1)", [{"input": "", "expected_output": "1"}], opener=never_called, wait_seconds=0)
+            self.assertIn("busy", str(busy.exception))
+        finally:
+            for _ in taken:
+                code_runner._run_slots.release()
+
     def test_unconfigured_or_unreachable_runner_raises_instead_of_grading(self):
         with patch.dict(os.environ, NO_JUDGE0):
             self.assertFalse(code_runner.runner_configured())
@@ -233,7 +247,7 @@ class AssessmentUpgradeTests(unittest.TestCase):
         save_answer(attempt["id"], question["exam_question_id"], AnswerInput(answer={"language": "python", "source": "print(3)"}), self.db, self.student)
         seen = {}
 
-        def fake_run(language, source, tests, time_limit):
+        def fake_run(language, source, tests, time_limit, **_options):
             seen.update(language=language, tests=len(tests), hidden=sum(1 for test in tests if test["hidden"]))
             return {"language": language, "passed": 3, "total": 4, "results": [{"index": 1, "hidden": False, "passed": True, "status": "Ran successfully"}]}
 
@@ -245,6 +259,11 @@ class AssessmentUpgradeTests(unittest.TestCase):
         self.assertEqual(result["questions"][0]["marks_awarded"], 3.0)
         self.assertFalse(result["questions"][0]["is_correct"])
         self.assertEqual(result["questions"][0]["evaluation"]["passed"], 3)
+        # Released answers show students the sample tests only; hidden tests stay with recruiters.
+        self.assertEqual(result["questions"][0]["correct_answer"], {"test_cases": [{"input": "1 2", "expected_output": "3", "hidden": False}], "hidden_count": 3})
+        self.assertNotIn("5 7", json.dumps(result))
+        review = get_attempt(attempt["id"], self.db, self.admin)
+        self.assertEqual(len(review["questions"][0]["correct_answer"]["test_cases"]), 4)
 
     def test_runner_outage_leaves_answer_for_review_then_recheck_or_manual_mark(self):
         _exam, attempt, question = self.published_coding_attempt()
@@ -268,7 +287,7 @@ class AssessmentUpgradeTests(unittest.TestCase):
         eqid = question["exam_question_id"]
         captured = {}
 
-        def fake_run(language, source, tests, time_limit):
+        def fake_run(language, source, tests, time_limit, **_options):
             captured["tests"] = tests
             return {"language": language, "passed": 1, "total": 1, "results": []}
 
@@ -288,6 +307,21 @@ class AssessmentUpgradeTests(unittest.TestCase):
         with patch.object(assessment_api, "run_tests", side_effect=code_runner.CodeRunnerUnavailable("down")), self.assertRaises(HTTPException) as down:
             run_sample_tests(attempt["id"], eqid, CodeRunInput(language="python", source="print(3)"), self.db, self.student)
         self.assertEqual(down.exception.status_code, 503)
+
+    def test_code_runs_are_limited_per_student_across_attempts(self):
+        question = self.coding_question()
+        attempts = []
+        for title in ("First coding test", "Second coding test"):
+            exam = self.exam([question["id"]], title=title)
+            with patch.dict(os.environ, JUDGE0):
+                publish_exam(exam["id"], self.db, self.admin)
+            attempt = start_exam(exam["id"], self.db, self.student)
+            attempts.append((attempt["id"], attempt["questions"][0]["exam_question_id"]))
+        with patch.object(assessment_api, "run_tests", return_value={"language": "python", "passed": 1, "total": 1, "results": []}):
+            run_sample_tests(*attempts[0], CodeRunInput(language="python", source="print(3)"), self.db, self.student)
+            with self.assertRaises(HTTPException) as limited:
+                run_sample_tests(*attempts[1], CodeRunInput(language="python", source="print(3)"), self.db, self.student)
+        self.assertEqual(limited.exception.status_code, 429)
 
     def test_practice_skips_coding_questions_without_a_runner(self):
         self.coding_question()

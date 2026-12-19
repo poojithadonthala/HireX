@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import threading
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
@@ -28,6 +29,9 @@ MAX_STDIN_CHARS = 10_000
 MAX_TEST_CASES = 20
 DEFAULT_TIME_LIMIT_SECONDS = 2.0
 MEMORY_LIMIT_KB = 128_000
+# At most this many submissions are graded or run at once from this server, so one user cannot flood the runner.
+MAX_CONCURRENT_RUNS = 4
+_run_slots = threading.BoundedSemaphore(MAX_CONCURRENT_RUNS)
 REQUEST_TIMEOUT_SECONDS = 20
 POLL_ATTEMPTS = 12
 POLL_INTERVAL_SECONDS = 0.5
@@ -141,7 +145,7 @@ def _execute(language: str, source: str, stdin: str, time_limit: float, *, opene
 
 
 def run_tests(language: str, source: str, tests: list[dict[str, Any]], *, time_limit: float = DEFAULT_TIME_LIMIT_SECONDS,
-              opener: Callable | None = None, sleeper: Callable | None = None) -> dict[str, Any]:
+              opener: Callable | None = None, sleeper: Callable | None = None, wait_seconds: float = 30.0) -> dict[str, Any]:
     """Run ``source`` against each test case and compare normalized stdout with the expected output.
 
     Returns per-test results; hidden tests never include their input, expected output or program output.
@@ -151,8 +155,15 @@ def run_tests(language: str, source: str, tests: list[dict[str, Any]], *, time_l
         raise CodeRunnerUnavailable("Coding questions need a code runner. Ask the administrator to set HIREX_JUDGE0_URL.")
     if language not in LANGUAGES:
         raise ValueError("Unsupported programming language.")
-    opener = opener or urlopen
-    sleeper = sleeper or time.sleep
+    if not _run_slots.acquire(timeout=max(0.0, wait_seconds)):
+        raise CodeRunnerUnavailable("The code runner is busy. Please try again in a moment.")
+    try:
+        return _run_tests(language, source, tests, time_limit=time_limit, opener=opener or urlopen, sleeper=sleeper or time.sleep)
+    finally:
+        _run_slots.release()
+
+
+def _run_tests(language: str, source: str, tests: list[dict[str, Any]], *, time_limit: float, opener: Callable, sleeper: Callable) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     compile_failure: dict[str, Any] | None = None
     for index, test in enumerate(tests[:MAX_TEST_CASES], start=1):

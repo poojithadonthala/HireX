@@ -741,6 +741,12 @@ def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin:
         snapshot = chosen_snapshots.get(str(mapping.id)) or decode(mapping.snapshot_json, {})
         response = responses.get(mapping.id)
         question = dict(snapshot) if allowed else safe_question(snapshot)
+        if allowed and not admin and snapshot.get("question_type") == "coding":
+            tests = (snapshot.get("correct_answer") or {}).get("test_cases") or []
+            question["correct_answer"] = {
+                "test_cases": [item for item in tests if not item.get("hidden")],
+                "hidden_count": sum(1 for item in tests if item.get("hidden")),
+            }
         question.update({
             "exam_question_id": mapping.id,
             "position": mapping.position,
@@ -1437,7 +1443,7 @@ def submit_attempt(attempt_id: int, db: Session = Depends(get_db), user: User = 
     return _attempt_json(db, attempt, user, admin=user.role == "admin")
 
 
-_last_code_run: dict[int, float] = {}
+_last_code_run: dict[int, float] = {}  # keyed by user id; HireX runs as a single API process
 CODE_RUN_INTERVAL_SECONDS = 3.0
 
 
@@ -1484,13 +1490,13 @@ def run_sample_tests(attempt_id: int, exam_question_id: int, data: CodeRunInput,
     if data.language not in (coding.get("languages") or []) or data.language not in CODE_LANGUAGES:
         raise HTTPException(422, "Choose one of this question's programming languages.")
     now = datetime.now().timestamp()
-    if now - _last_code_run.get(attempt.id, 0) < CODE_RUN_INTERVAL_SECONDS:
+    if now - _last_code_run.get(user.id, 0) < CODE_RUN_INTERVAL_SECONDS:
         raise HTTPException(429, "Please wait a few seconds before running your code again.")
-    _last_code_run[attempt.id] = now
+    _last_code_run[user.id] = now
     samples = [{"input": item.get("input", ""), "expected_output": item.get("expected_output", ""), "hidden": False} for item in coding.get("sample_tests") or []]
     if not samples: raise HTTPException(409, "This question has no sample tests to run.")
     try:
-        return run_tests(data.language, data.source, samples, time_limit=float(coding.get("time_limit_seconds") or 2))
+        return run_tests(data.language, data.source, samples, time_limit=float(coding.get("time_limit_seconds") or 2), wait_seconds=5)
     except CodeRunnerUnavailable as error:
         raise HTTPException(503, str(error)) from None
 

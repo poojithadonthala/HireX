@@ -12,7 +12,7 @@ function optionRows(options = []) { return (options || []).map((item, index) => 
 function answerLabel(question, value) {
   if (value == null || value === '') return 'No answer'
   if (typeof value === 'object' && !Array.isArray(value)) {
-    if (Array.isArray(value.test_cases)) return `Marked against ${value.test_cases.length} test case${value.test_cases.length === 1 ? '' : 's'}`
+    if (Array.isArray(value.test_cases)) { const total = value.test_cases.length + (Number(value.hidden_count) || 0); return `Marked against ${total} test case${total === 1 ? '' : 's'}` }
     if ('source' in value) return String(value.source || '').trim() ? `${LANGUAGE_LABELS[value.language] || value.language} code` : 'No answer'
     return 'Answer recorded'
   }
