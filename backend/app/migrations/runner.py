@@ -115,6 +115,17 @@ def _v9_student_practice_interviews(conn: Connection) -> None:
     _create_selected_tables(conn, {'practice_interviews', 'practice_interview_turns'})
 
 
+def _v10_account_suspension_and_interview_pause(conn: Connection) -> None:
+    _add_user_columns(conn, [
+        ('suspended_at', 'DATETIME'), ('suspended_reason', 'VARCHAR(500)'),
+        ('suspended_by', 'INTEGER REFERENCES users(id)'),
+    ])
+    _add_table_columns(conn, 'interview_sessions', [
+        ('paused_at', 'DATETIME'), ('paused_seconds', 'INTEGER NOT NULL DEFAULT 0'),
+        ('pause_count', 'INTEGER NOT NULL DEFAULT 0'),
+    ])
+
+
 MIGRATIONS = (
     Migration(1, 'core_tables', _v1_core_tables),
     Migration(2, 'profile_fields_and_indexes', _v2_profile_fields_and_indexes),
@@ -125,6 +136,7 @@ MIGRATIONS = (
     Migration(7, 'hiring_pipeline', _v7_hiring_pipeline),
     Migration(8, 'assessment_coding_adaptive_monitoring', _v8_assessment_coding_adaptive_monitoring),
     Migration(9, 'student_practice_interviews', _v9_student_practice_interviews),
+    Migration(10, 'account_suspension_and_interview_pause', _v10_account_suspension_and_interview_pause),
 )
 LATEST_VERSION = MIGRATIONS[-1].version
 

@@ -26,6 +26,10 @@ class InterviewSession(Base):
     completed_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     review_notes: Mapped[str] = mapped_column(Text, default="")
     generation_started_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    # Candidate-requested breaks: the clock stops while paused_at is set, up to a capped total (paused_seconds).
+    paused_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    paused_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    pause_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

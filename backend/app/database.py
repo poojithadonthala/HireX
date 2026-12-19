@@ -44,6 +44,10 @@ class User(Base):
     gender: Mapped[str]=mapped_column(String(40), nullable=True)
     guardian_name: Mapped[str]=mapped_column(String(160), nullable=True)
     admin_type: Mapped[str]=mapped_column(String(30), nullable=True)
+    # Set while a recruiter has suspended the account; login and every API call are refused until it is reactivated.
+    suspended_at: Mapped[datetime]=mapped_column(DateTime, nullable=True)
+    suspended_reason: Mapped[str]=mapped_column(String(500), nullable=True)
+    suspended_by: Mapped[int]=mapped_column(ForeignKey('users.id'), nullable=True)
     created_at: Mapped[datetime]=mapped_column(DateTime, default=datetime.utcnow)
 
 class AuthRateLimit(Base):

@@ -2451,3 +2451,57 @@ html[data-theme="light"] .app .assessment-chip-field .assessment-checkbox-grid i
   .app .hx-history-row { grid-template-columns: minmax(0, 1fr) auto; }
   .app .hx-history-score { grid-column: 2; }
 }
+
+/* Recruiter tools: candidate ranking, account suspension, interview pause */
+.app .hx-ranking { display: grid; gap: 16px; min-width: 0; }
+.app .hx-ranking-controls { display: grid; gap: 16px; }
+.app .hx-ranking-section { display: grid; gap: 10px; min-width: 0; }
+.app .hx-ranking-section .filter-title { display: flex; align-items: center; gap: 8px; color: var(--nx-ink); }
+.app .hx-ranking-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 14px; }
+.app :is(.hx-ranking-filters, .hx-weights) label { display: grid !important; gap: 6px; min-width: 0; margin: 0 !important; color: var(--nx-ink-soft) !important; font-weight: 600; }
+.app .hx-ranking-filters select { width: 100%; min-width: 0; font-weight: 400; }
+.app .hx-check { display: flex !important; align-items: center; gap: 8px; margin: 0 !important; color: var(--nx-ink-soft) !important; cursor: pointer; }
+.app .hx-check input { width: 16px; height: 16px; min-height: 0 !important; accent-color: var(--nx-ice); }
+.app .hx-weights { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
+.app .hx-weight { grid-template-columns: minmax(120px, 1fr) minmax(100px, 2fr) 48px; align-items: center; }
+.app .hx-weight input[type=range] { width: 100%; min-height: 0 !important; padding: 0 !important; accent-color: var(--nx-ice); }
+.app .hx-weight b { color: var(--nx-ink-strong); text-align: right; font-variant-numeric: tabular-nums; }
+.app .hx-ranking-table { white-space: normal; }
+.app .hx-ranking-table :is(th, td) { padding: 14px 12px !important; vertical-align: middle; }
+.app .hx-ranking-table th { letter-spacing: .06em !important; }
+.app .hx-ranking-table th small { display: block; margin-top: 2px; color: var(--nx-muted); font-size: 11px !important; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.app .hx-ranking-table td { font-variant-numeric: tabular-nums; }
+.app .hx-ranking-table td.hx-missing { color: var(--nx-muted); }
+.app .hx-rank { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 9px; background: var(--nx-tint-info); border: 1px solid var(--nx-tint-info-edge); color: var(--nx-ink-strong); }
+.app .hx-ranking-person { display: grid; gap: 2px; justify-items: start; }
+.app .hx-ranking-person small { color: var(--nx-muted); font-size: 12px !important; }
+.app .hx-ranking-person .badge { margin-top: 2px; }
+.app .hx-ranking-score { display: grid; gap: 2px; justify-items: start; }
+.app .hx-ranking-score b { color: var(--nx-ink-strong); font-size: 18px; }
+.app .hx-ranking-score b small { color: var(--nx-muted); font-size: 12px !important; font-weight: 500; }
+.app .hx-ranking-score > small { color: var(--nx-muted); font-size: 12px !important; white-space: nowrap; }
+.app .hx-ranking-score > small.is-partial { color: var(--nx-warn-ink); }
+
+.app .hx-account { display: grid; gap: 12px; margin-top: 14px; }
+.app .hx-account.is-suspended { border-color: var(--nx-tint-bad-edge) !important; }
+.app .hx-account.is-suspended .hx-tool-icon { background: var(--nx-tint-bad); border-color: var(--nx-tint-bad-edge); color: var(--nx-err-ink); }
+.app .hx-account-head { display: flex; align-items: flex-start; gap: 14px; }
+.app .hx-account-head > div { flex: 1 1 auto; min-width: 0; }
+.app .hx-account-head h2 { margin: 2px 0 4px; }
+.app .hx-account-head > button { flex: 0 0 auto; }
+.app .hx-suspend-form { padding: 12px 14px; border: 1px solid var(--nx-tint-bad-edge); border-radius: var(--nx-radius-sm); background: var(--nx-tint-bad); }
+.app .hx-suspend-form p { margin: 0; color: var(--nx-ink); }
+
+.app .interview-paused { display: grid; gap: 8px; justify-items: start; padding: 16px 18px; border: 1px solid var(--nx-tint-warn-edge); border-radius: var(--nx-radius-sm); background: var(--nx-tint-warn); }
+.app .interview-paused b { display: inline-flex; align-items: center; gap: 8px; color: var(--nx-warn-ink); font-size: 16px; }
+.app .interview-paused p { margin: 0; color: var(--nx-ink); }
+.app .interview-paused button, .app .interview-pause-row button { display: inline-flex; align-items: center; gap: 6px; }
+.app .interview-pause-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+@media (max-width: 820px) {
+  .app :is(.hx-ranking-filters, .hx-weights) { grid-template-columns: minmax(0, 1fr); }
+  .app .hx-weight { grid-template-columns: minmax(0, 1fr) 48px; row-gap: 4px; }
+  .app .hx-weight > span { grid-column: 1; grid-row: 1; }
+  .app .hx-weight > b { grid-column: 2; grid-row: 1; }
+  .app .hx-weight input[type=range] { grid-column: 1 / -1; grid-row: 2; }
+  .app .hx-account-head { flex-wrap: wrap; }
+}
