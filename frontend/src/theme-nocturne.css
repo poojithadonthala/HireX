@@ -295,19 +295,102 @@ body::after {
 .app :is(.bar, .progress) i { background: linear-gradient(90deg, var(--nx-ice-deep), var(--nx-ice)) !important; box-shadow: 0 0 14px rgb(var(--nx-accent-rgb) / 40%); }
 
 /* ---------- Buttons ---------- */
+/* Primary actions are a small night sky: a dark pill with stars and a blue/green nebula, in both themes.
+   On hover the stars drift, a comet crosses and stars burst out from the pointer (liquidCards.js passes the
+   pointer as --mx / --my); pressing stretches the stars into streaks. HireX's own take on a "cosmic button". */
 .app .primary, .auth-shell .primary, .workspace-loading .primary, .app-error .primary, .crop-dialog .primary {
-  background: var(--nx-cta-bg) !important;
-  color: var(--nx-cta-ink) !important;
+  --cosmic-ink: #eef8fc;
+  --cosmic-a: 127 227 180; /* HireX green */
+  --cosmic-b: 95 198 220;  /* HireX ice blue */
+  --cosmic-c: 63 123 255;  /* deep blue */
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 9px 11px, rgb(255 255 255 / 95%) 0 .7px, transparent 1.2px),
+    radial-gradient(circle at 41px 31px, rgb(255 255 255 / 65%) 0 .6px, transparent 1.1px),
+    radial-gradient(circle at 67px 8px, rgb(255 255 255 / 80%) 0 .6px, transparent 1.1px),
+    radial-gradient(circle at 23px 38px, rgb(var(--cosmic-b) / 95%) 0 .8px, transparent 1.4px),
+    radial-gradient(circle at 58px 22px, rgb(255 255 255 / 55%) 0 .6px, transparent 1.1px),
+    radial-gradient(circle at 101px 14px, rgb(255 255 255 / 70%) 0 .6px, transparent 1.1px),
+    radial-gradient(circle at 117px 35px, rgb(var(--cosmic-a) / 90%) 0 .8px, transparent 1.4px),
+    radial-gradient(70% 150% at 10% 125%, rgb(var(--cosmic-b) / 40%), transparent 62%),
+    radial-gradient(60% 140% at 94% -35%, rgb(var(--cosmic-a) / 32%), transparent 60%),
+    radial-gradient(90% 170% at 55% 50%, rgb(var(--cosmic-c) / 16%), transparent 70%),
+    linear-gradient(180deg, #0d1a28 0%, #060c16 100%) !important;
+  background-size: 83px 46px, 83px 46px, 83px 46px, 83px 46px, 137px 46px, 137px 46px, 137px 46px, 100% 100%, 100% 100%, 100% 100%, 100% 100% !important;
+  color: var(--cosmic-ink) !important;
   border: 0 !important;
   border-radius: 999px !important;
   font-weight: 700 !important;
-  box-shadow: 0 10px 32px rgb(var(--nx-accent-rgb) / 22%), inset 0 -2px 0 rgb(var(--nx-fg-rgb) / 6%) !important;
+  box-shadow: inset 0 0 0 1px rgb(var(--cosmic-b) / 34%), inset 0 1px 0 rgb(255 255 255 / 12%), 0 8px 26px rgb(var(--cosmic-c) / 22%) !important;
+  transition: box-shadow .25s ease, transform .2s ease, filter .2s ease;
 }
-.app .primary *, .auth-shell .primary *, .crop-dialog .primary * { color: var(--nx-cta-ink) !important; }
-.app .primary:hover:not(:disabled), .auth-shell .primary:hover:not(:disabled), .crop-dialog .primary:hover:not(:disabled) {
-  background: var(--nx-cta-bg-hover) !important;
-  box-shadow: 0 12px 40px rgb(var(--nx-accent-rgb) / 38%), inset 0 -2px 0 rgb(var(--nx-fg-rgb) / 6%) !important;
+.app .primary *, .auth-shell .primary *, .workspace-loading .primary *, .app-error .primary *, .crop-dialog .primary * { color: var(--cosmic-ink) !important; }
+.app .primary:hover:not(:disabled), .auth-shell .primary:hover:not(:disabled), .workspace-loading .primary:hover:not(:disabled), .app-error .primary:hover:not(:disabled), .crop-dialog .primary:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px rgb(var(--cosmic-a) / 55%), inset 0 1px 0 rgb(255 255 255 / 16%), 0 0 22px rgb(var(--cosmic-a) / 28%), 0 10px 34px rgb(var(--cosmic-c) / 34%) !important;
   transform: translateY(-1px);
+  animation: nx-cosmic-drift 7s linear infinite;
+}
+.app .primary:focus-visible, .auth-shell .primary:focus-visible, .workspace-loading .primary:focus-visible, .app-error .primary:focus-visible, .crop-dialog .primary:focus-visible {
+  outline: 2px solid rgb(var(--cosmic-a)) !important;
+  outline-offset: 3px;
+}
+.app .primary:active:not(:disabled), .auth-shell .primary:active:not(:disabled) { filter: brightness(1.18); }
+.app .primary:disabled, .auth-shell .primary:disabled, .crop-dialog .primary:disabled { filter: saturate(.45) brightness(.85); box-shadow: inset 0 0 0 1px rgb(var(--cosmic-b) / 16%) !important; }
+/* comet (::before) and star burst (::after); the sign-in button keeps its own arrow and light sweep */
+.app .primary::before, .workspace-loading .primary::before, .app-error .primary::before, .crop-dialog .primary::before,
+.app .primary::after, .workspace-loading .primary::after, .app-error .primary::after, .crop-dialog .primary::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+}
+.app .primary::before, .workspace-loading .primary::before, .app-error .primary::before, .crop-dialog .primary::before {
+  top: 28%;
+  left: -45%;
+  width: 40%;
+  height: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, rgb(var(--cosmic-b) / 75%) 70%, #fff);
+  box-shadow: 0 0 6px rgb(var(--cosmic-b) / 80%);
+  rotate: -10deg;
+}
+.app .primary::after, .workspace-loading .primary::after, .app-error .primary::after, .crop-dialog .primary::after {
+  left: var(--mx, 50%);
+  top: var(--my, 50%);
+  width: 96px;
+  height: 96px;
+  translate: -50% -50%;
+  scale: .2;
+  background:
+    radial-gradient(circle at 50% 10%, #fff 0 1.3px, transparent 2px),
+    radial-gradient(circle at 85% 28%, rgb(var(--cosmic-a)) 0 1.2px, transparent 1.9px),
+    radial-gradient(circle at 90% 68%, #fff 0 1px, transparent 1.7px),
+    radial-gradient(circle at 54% 92%, rgb(var(--cosmic-b)) 0 1.3px, transparent 2px),
+    radial-gradient(circle at 13% 74%, #fff 0 1.1px, transparent 1.8px),
+    radial-gradient(circle at 15% 25%, rgb(var(--cosmic-a)) 0 1.1px, transparent 1.8px),
+    radial-gradient(circle at 34% 50%, #fff 0 .8px, transparent 1.4px),
+    radial-gradient(circle at 70% 46%, #fff 0 .8px, transparent 1.4px),
+    radial-gradient(circle, rgb(var(--cosmic-b) / 30%), transparent 45%);
+}
+:is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:hover:not(:disabled)::before { animation: nx-comet 2.2s ease-in .15s infinite; }
+:is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:hover:not(:disabled)::after { animation: nx-star-burst 1.2s ease-out infinite; }
+/* press and hold: the stars stretch into light-speed streaks */
+:is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:active:not(:disabled)::after { animation: none; opacity: .95; scale: 3.2 .3; transition: scale .35s ease-out; }
+@keyframes nx-cosmic-drift {
+  to { background-position: -83px 0, -83px 0, -83px 0, -83px 0, -137px 0, -137px 0, -137px 0, 0 0, 0 0, 0 0, 0 0; }
+}
+@keyframes nx-comet { 0% { left: -45%; opacity: 0; } 12%, 70% { opacity: 1; } 100% { left: 115%; opacity: 0; } }
+@keyframes nx-star-burst { 0% { scale: .15; opacity: 0; } 18% { opacity: 1; } 100% { scale: 1.6; opacity: 0; } }
+html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) .primary:not(:disabled) {
+  box-shadow: inset 0 0 0 1px rgb(var(--cosmic-b) / 40%), inset 0 1px 0 rgb(255 255 255 / 14%), 0 8px 22px rgb(13 40 70 / 24%) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) .primary:hover:not(:disabled) { animation: none; transform: none; }
+  :is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:is(:hover, :active)::before,
+  :is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:is(:hover, :active)::after { animation: none !important; opacity: 0 !important; }
 }
 .app button:active:not(:disabled), .auth-shell button:active:not(:disabled) { transform: scale(.98); }
 
