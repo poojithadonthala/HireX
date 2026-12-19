@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from .auth import current_user, require_admin
@@ -16,6 +16,11 @@ from .notifications_api import notify
 from .services.interview_service import evaluate_answer, next_question, provider_status, strip_contact_details
 
 router = APIRouter(prefix="/api/interviews", tags=["AI interviews"])
+# A candidate may pause a live interview twice, for up to 10 minutes in total, and only between questions, so no
+# question is on screen during a break. Past the allowance the clock runs again on its own.
+MAX_PAUSES = 2
+PAUSE_LIMIT_SECONDS = 600
+PAUSED_MESSAGE = "This interview is paused. Continue it to carry on."
 VIDEO_DIR = Path(__file__).resolve().parents[1] / "uploads" / "interviews"
 VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -108,6 +113,20 @@ def _context(db: Session, application: Application) -> dict:
     }
 
 
+def _pause_credit(session: InterviewSession, now: datetime) -> int:
+    """Seconds of pause that do not count towards the interview time, capped at the pause allowance."""
+    used = int(session.paused_seconds or 0)
+    if session.paused_at:
+        used += max(0, int((now - session.paused_at).total_seconds()))
+    return min(PAUSE_LIMIT_SECONDS, used)
+
+
+def _elapsed(session: InterviewSession, now: datetime | None = None) -> float:
+    """Interview time used so far, not counting paused time."""
+    now = now or datetime.utcnow()
+    return (now - session.started_at).total_seconds() - _pause_credit(session, now)
+
+
 def _json(session: InterviewSession, db: Session, *, detail: bool = False, admin_view: bool = False) -> dict:
     turns = db.query(InterviewTurn).filter_by(session_id=session.id).order_by(InterviewTurn.sequence).all()
     row = {
@@ -119,6 +138,11 @@ def _json(session: InterviewSession, db: Session, *, detail: bool = False, admin
         "status": session.status, "started_at": session.started_at.isoformat() + "Z" if session.started_at else None,
         "completed_at": session.completed_at.isoformat() + "Z" if session.completed_at else None,
         "turn_count": len(turns), "video_available": bool(session.video_path),
+        "paused": bool(session.paused_at), "paused_at": session.paused_at.isoformat() + "Z" if session.paused_at else None,
+        "paused_seconds": min(PAUSE_LIMIT_SECONDS, int(session.paused_seconds or 0)),
+        "pause_count": int(session.pause_count or 0), "pauses_left": max(0, MAX_PAUSES - int(session.pause_count or 0)),
+        "pause_limit_seconds": PAUSE_LIMIT_SECONDS,
+        "pause_seconds_used": _pause_credit(session, datetime.utcnow()) if session.started_at else 0,
     }
     if detail:
         events = db.query(InterviewEvent).filter_by(session_id=session.id).order_by(InterviewEvent.occurred_at).all()
@@ -264,18 +288,77 @@ def resume(session_id: str, db: Session = Depends(get_db), user: User = Depends(
     return _json(row, db)
 
 
+@router.post("/{session_id}/pause")
+def pause(session_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The candidate takes a break between questions: the clock stops, up to the pause allowance."""
+    row = _candidate_session(db, session_id, user)
+    if row.status != "in_progress" or not row.started_at:
+        raise HTTPException(409, "Only an interview in progress can be paused.")
+    if row.paused_at:
+        return _json(row, db)
+    between_questions = "Submit your answer to the current question first. You can pause between questions."
+    if db.query(InterviewTurn).filter_by(session_id=row.id, answer=None).first():
+        raise HTTPException(409, between_questions)
+    now = datetime.utcnow()
+    generating_since = now - timedelta(seconds=45)  # the same window question() uses for its generation claim
+    if row.generation_started_at and row.generation_started_at >= generating_since:
+        raise HTTPException(409, "Your next question is being prepared. You can pause after you answer it.")
+    if int(row.pause_count or 0) >= MAX_PAUSES:
+        raise HTTPException(409, f"You have already used the {MAX_PAUSES} pauses allowed in this interview.")
+    if _pause_credit(row, now) >= PAUSE_LIMIT_SECONDS:
+        raise HTTPException(409, f"You have used all {PAUSE_LIMIT_SECONDS // 60} minutes of pause time for this interview.")
+    if _elapsed(row, now) >= row.duration_minutes * 60:
+        raise HTTPException(409, "The interview time is over, so it cannot be paused. Finish your current answer.")
+    # Check and pause in one statement, so a question that starts generating or arrives meanwhile cannot slip into a break.
+    pending = db.query(InterviewTurn.id).filter(InterviewTurn.session_id == row.id, InterviewTurn.answer.is_(None)).exists()
+    claimed = db.query(InterviewSession).filter(
+        InterviewSession.id == row.id,
+        InterviewSession.status == "in_progress",
+        InterviewSession.paused_at.is_(None),
+        func.coalesce(InterviewSession.pause_count, 0) < MAX_PAUSES,
+        or_(InterviewSession.generation_started_at.is_(None), InterviewSession.generation_started_at < generating_since),
+        ~pending,
+    ).update({InterviewSession.paused_at: now, InterviewSession.pause_count: func.coalesce(InterviewSession.pause_count, 0) + 1},
+             synchronize_session=False)
+    if not claimed:
+        db.rollback()
+        raise HTTPException(409, between_questions)
+    db.add(InterviewEvent(session_id=row.id, event_type="interview_paused", occurred_at=now))
+    db.commit()
+    db.refresh(row)
+    return _json(row, db)
+
+
+@router.post("/{session_id}/continue")
+def continue_interview(session_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """End the candidate's pause. The paused time (up to the allowance) is not counted."""
+    row = _candidate_session(db, session_id, user)
+    if row.status != "in_progress":
+        raise HTTPException(409, "This interview is not in progress.")
+    if not row.paused_at:
+        return _json(row, db)
+    now = datetime.utcnow()
+    row.paused_seconds = _pause_credit(row, now)
+    row.paused_at = None
+    db.add(InterviewEvent(session_id=row.id, event_type="interview_resumed", occurred_at=now))
+    db.commit()
+    return _json(row, db)
+
+
 @router.post("/{session_id}/question")
 def question(session_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     row = _candidate_session(db, session_id, user)
     if row.status != "in_progress" or not row.started_at:
         raise HTTPException(409, "Start the scheduled interview first.")
+    if row.paused_at:
+        raise HTTPException(409, PAUSED_MESSAGE)
     turns = db.query(InterviewTurn).filter_by(session_id=row.id).order_by(InterviewTurn.sequence).all()
-    elapsed = (datetime.utcnow() - row.started_at).total_seconds()
+    elapsed = _elapsed(row)
     if turns and not turns[-1].answer:
         if elapsed > (row.duration_minutes + row.grace_minutes) * 60:
             raise HTTPException(409, "The interview's finishing window is complete.")
         return {"question_id": turns[-1].id, "question": turns[-1].question, "competency": turns[-1].competency,
-                "remaining_seconds": max(0, row.duration_minutes * 60 - int((datetime.utcnow() - row.started_at).total_seconds()))}
+                "remaining_seconds": max(0, row.duration_minutes * 60 - int(elapsed))}
     deadline = row.duration_minutes * 60
     if elapsed >= deadline:
         raise HTTPException(409, "Interview time is complete. Your saved responses are ready for review.")
@@ -315,6 +398,10 @@ def question(session_id: str, db: Session = Depends(get_db), user: User = Depend
             return {"question_id": current.id, "question": current.question, "competency": current.competency,
                     "remaining_seconds": max(0, deadline - int(elapsed))}
         raise HTTPException(409, "Another question is already being prepared for this interview turn.")
+    db.refresh(row)
+    if row.paused_at:
+        # The candidate paused while this question was being prepared: keep it for after the break, unseen.
+        raise HTTPException(409, PAUSED_MESSAGE)
     return {"question_id": turn.id, "question": turn.question, "competency": turn.competency,
             "remaining_seconds": max(0, deadline - int(elapsed))}
 
@@ -324,6 +411,8 @@ def answer(session_id: str, data: AnswerInput, db: Session = Depends(get_db), us
     row = _candidate_session(db, session_id, user)
     if row.status != "in_progress":
         raise HTTPException(409, "This interview is not accepting answers.")
+    if row.paused_at:
+        raise HTTPException(409, PAUSED_MESSAGE)
     turn = db.get(InterviewTurn, data.question_id)
     if not turn or turn.session_id != row.id:
         raise HTTPException(404, "Interview question not found.")
@@ -331,7 +420,7 @@ def answer(session_id: str, data: AnswerInput, db: Session = Depends(get_db), us
     if not normalized:
         raise HTTPException(422, "Provide a non-empty answer before saving or evaluation.")
     if not turn.answer:
-        if row.started_at and datetime.utcnow() > row.started_at + timedelta(minutes=row.duration_minutes + row.grace_minutes):
+        if row.started_at and _elapsed(row) > (row.duration_minutes + row.grace_minutes) * 60:
             raise HTTPException(409, "The interview and its short finishing window have ended. Your earlier responses are saved.")
         turn.answer = normalized
         turn.response_id = str(uuid4())
@@ -352,6 +441,9 @@ def record_events(session_id: str, data: EventsInput, db: Session = Depends(get_
     row = _candidate_session(db, session_id, user)
     if row.status != "in_progress":
         raise HTTPException(409, "This interview is not in progress.")
+    if row.paused_at:
+        # No question is on screen during a break (pauses happen only between questions), so leaving the tab is expected.
+        return {"saved": False, "paused": True}
     allowed = {"page_hidden", "page_visible", "camera_ended"}
     now = datetime.utcnow()
     for name in data.events:
@@ -369,8 +461,13 @@ def complete(session_id: str, db: Session = Depends(get_db), user: User = Depend
     if row.status != "in_progress":
         raise HTTPException(409, "This interview has not started.")
     pending = db.query(InterviewTurn).filter_by(session_id=row.id, answer=None).first()
-    if pending and row.started_at and datetime.utcnow() <= row.started_at + timedelta(minutes=row.duration_minutes + row.grace_minutes):
+    if pending and row.started_at and _elapsed(row) <= (row.duration_minutes + row.grace_minutes) * 60:
         raise HTTPException(409, "Finish or submit the current answer before ending the interview.")
+    if row.paused_at:
+        now = datetime.utcnow()
+        row.paused_seconds = _pause_credit(row, now)
+        row.paused_at = None
+        db.add(InterviewEvent(session_id=row.id, event_type="interview_resumed", occurred_at=now))
     row.status = "completed"
     row.completed_at = datetime.utcnow()
     application = db.get(Application, row.application_id)

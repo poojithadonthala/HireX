@@ -14,6 +14,8 @@ ALGORITHM='HS256'; pwd=CryptContext(schemes=['bcrypt'], deprecated='auto')
 oauth=OAuth2PasswordBearer(tokenUrl='/api/auth/login')
 def hash_password(value): return pwd.hash(value)
 def verify_password(value, hashed): return pwd.verify(value, hashed)
+SUSPENDED_MESSAGE='This account is suspended. Contact your placement team to have it reactivated.'
+def is_suspended(user): return getattr(user,'suspended_at',None) is not None
 def token_for(user): return jwt.encode({'sub':str(user.id),'role':user.role,'ver':int(getattr(user,'token_version',0) or 0),'exp':datetime.utcnow()+timedelta(hours=12)},SECRET,algorithm=ALGORITHM)
 def current_user(token:str=Depends(oauth), db:Session=Depends(get_db)):
     try:
@@ -24,6 +26,7 @@ def current_user(token:str=Depends(oauth), db:Session=Depends(get_db)):
     if not user: raise HTTPException(401,'Invalid session')
     if version != int(getattr(user,'token_version',0) or 0): raise HTTPException(401,'Invalid or expired session')
     if not user.email_verified: raise HTTPException(403,'Verify your email before using HireX.')
+    if is_suspended(user): raise HTTPException(403,SUSPENDED_MESSAGE)
     return user
 def require_admin(user:User=Depends(current_user)):
     if user.role!='admin': raise HTTPException(403,'Recruiter access required')

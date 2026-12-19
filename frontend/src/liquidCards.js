@@ -1,7 +1,7 @@
-// Pointer light for stat cards and sidebar items: the element under the pointer
+// Pointer light for stat cards, sidebar items and the starry primary buttons: the element under the pointer
 // gets the pointer position as --mx / --my, and theme-nocturne.css paints a soft
 // light there. The variables are cleared when the pointer leaves.
-const CARD_SELECTOR = '.metric, .dashboard-summary-cards > div, .sidebar .nav-item, .panel, .job-card, .viz-card, .dashboard-chart-card, .assessment-card, .profile-card, .password-card, .admin-filter-panel, .interview-provider-note'
+const CARD_SELECTOR = '.primary, .metric, .dashboard-summary-cards > div, .sidebar .nav-item, .panel, .job-card, .viz-card, .dashboard-chart-card, .assessment-card, .profile-card, .password-card, .admin-filter-panel, .interview-provider-note'
 
 function onPointerMove(event) {
   const card = event.target instanceof Element ? event.target.closest(CARD_SELECTOR) : null

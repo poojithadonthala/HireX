@@ -91,6 +91,26 @@ class DatabaseMigrationTests(unittest.TestCase):
         with self.engine.connect() as conn:
             self.assertEqual(conn.execute(text('SELECT name FROM users WHERE id=9')).scalar_one(), 'Synthetic Student')
 
+    def test_suspension_and_pause_migration_keeps_existing_rows(self):
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')
+            conn.exec_driver_sql("INSERT INTO users (id,name,email,password_hash,role) VALUES (12,'Synthetic Student','suspend.migration@example.test','x','student')")
+        self.assertEqual(run_migrations(self.engine), LATEST_VERSION)
+        self.assertTrue({'suspended_at', 'suspended_reason', 'suspended_by'} <= {column['name'] for column in inspect(self.engine).get_columns('users')})
+        self.assertTrue({'paused_at', 'paused_seconds', 'pause_count'} <= {column['name'] for column in inspect(self.engine).get_columns('interview_sessions')})
+        with self.engine.connect() as conn:
+            self.assertEqual(tuple(conn.execute(text('SELECT name,suspended_at FROM users WHERE id=12')).one()), ('Synthetic Student', None))
+
+    def test_pause_columns_are_added_to_an_existing_interview_table(self):
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')
+            conn.exec_driver_sql('CREATE TABLE interview_sessions (id VARCHAR(36) PRIMARY KEY, application_id INTEGER, candidate_id INTEGER, created_by INTEGER, interview_type VARCHAR(20), scheduled_at DATETIME, duration_minutes INTEGER, grace_minutes INTEGER, status VARCHAR(20), context_json TEXT, created_at DATETIME)')
+            conn.exec_driver_sql("INSERT INTO interview_sessions (id,application_id,candidate_id,created_by,interview_type,scheduled_at,duration_minutes,grace_minutes,status,context_json) VALUES ('s-1',1,1,1,'technical','2026-01-01 10:00:00',30,2,'completed','{}')")
+        self.assertEqual(run_migrations(self.engine), LATEST_VERSION)
+        with self.engine.connect() as conn:
+            row = conn.execute(text("SELECT status,paused_at,paused_seconds,pause_count FROM interview_sessions WHERE id='s-1'")).one()
+        self.assertEqual(tuple(row), ('completed', None, 0, 0))
+
     def test_failed_unique_index_migration_does_not_record_partial_version_and_can_retry(self):
         with self.engine.begin() as conn:
             conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')

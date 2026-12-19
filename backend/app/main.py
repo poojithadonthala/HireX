@@ -22,7 +22,7 @@ import textwrap
 load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
 
 from .database import get_db, User, Job, Application, Resume, ATSResult, PasswordResetCode, EmailVerificationCode, OAuthLoginState, HRInterview, CLOSED_DECISIONS
-from .auth import hash_password, verify_password, token_for, current_user, require_admin
+from .auth import hash_password, verify_password, token_for, current_user, require_admin, is_suspended, SUSPENDED_MESSAGE
 from .auth_protection import auth_rate_limit
 from .config import validate_runtime_config
 from .services.scoring import analyze
@@ -30,7 +30,9 @@ from .services.documents import extract_document_text
 from .assessment_api import router as assessment_router
 from .interview_api import router as interview_router
 from .interview_models import InterviewSession, InterviewTurn
-from .assessment_models import AssessmentAttempt
+from .assessment_models import AssessmentAttempt, AssessmentExam, AssessmentExamQuestion, AssessmentResponse
+from .assessment_api import _delivered_mappings, _snapshot_for
+from .services import ranking as candidate_ranking_service
 from .practice_models import PracticeInterview
 from .student_tools_api import router as student_tools_router
 from .services.readiness import compute_readiness
@@ -196,6 +198,7 @@ def resend_email_verification(data:PasswordResetRequest,db:Session=Depends(get_d
 def login(data:Login,db:Session=Depends(get_db)):
     u=db.query(User).filter(func.lower(User.email)==str(data.email).strip().casefold()).first()
     if not u or not verify_password(data.password,u.password_hash) or not u.email_verified: raise HTTPException(401,'Incorrect email or password, or account verification is incomplete.')
+    if is_suspended(u): raise HTTPException(403,SUSPENDED_MESSAGE)
     return {'access_token':token_for(u),'token_type':'bearer','user':user_json(u,include_private=True)}
 @app.post('/api/auth/logout')
 def logout(db:Session=Depends(get_db),u:User=Depends(current_user)):
@@ -390,6 +393,7 @@ def google_exchange(data:GoogleCodeExchange,db:Session=Depends(get_db)):
     user=db.get(User,row.user_id) if row.user_id else None
     row.login_code_hash=None; row.login_code_expires_at=None; row.user_id=None; db.commit()
     if not user or not user.email_verified: raise HTTPException(400,'Google sign-in code is invalid or expired.')
+    if is_suspended(user): raise HTTPException(403,SUSPENDED_MESSAGE)
     return {'access_token':token_for(user),'token_type':'bearer','user':user_json(user,include_private=True)}
 
 @app.post('/api/auth/password-reset/request', dependencies=[Depends(auth_rate_limit('password-reset-request',ip_limit=10,window_seconds=3600,account_limit=5))])
@@ -684,7 +688,7 @@ def candidates(db:Session=Depends(get_db),u:User=Depends(require_admin),departme
             item=app_json(app_row)
         else:
             item={'student_id':person.id,'student_name':person.name,'student_email':person.email,'department':person.department,'register_number':person.register_number,'job_id':None,'job_title':'No application yet','status':'Registered','current_stage':'Not started','created_at':person.created_at.isoformat(),'score':None,'qualification_status':'Pending','has_resume':False,'assessment_at':None}
-        item.update({'photo_url':f'/api/admin/candidates/{person.id}/photo?v={Path(person.profile_photo).name}' if person.profile_photo else None,'applications_count':db.query(Application).filter_by(student_id=person.id).count()}); result.append(item)
+        item.update({'photo_url':f'/api/admin/candidates/{person.id}/photo?v={Path(person.profile_photo).name}' if person.profile_photo else None,'applications_count':db.query(Application).filter_by(student_id=person.id).count(),'account_status':'suspended' if is_suspended(person) else 'active'}); result.append(item)
     return {'items':result,'total':total,'limit':limit,'offset':offset}
 
 @app.get('/api/admin/candidates/{student_id}')
@@ -699,6 +703,7 @@ def candidate_detail(student_id:int,db:Session=Depends(get_db),u:User=Depends(re
             item['analysis']={'application_id':app_row.id,'score':app_row.result.overall_score,**_analysis_details(app_row)}
         results.append(item)
     profile_data=user_json(person); profile_data['photo_url']=f'/api/admin/candidates/{person.id}/photo?v={Path(person.profile_photo).name}' if person.profile_photo else None
+    profile_data.update(_account_json(person))
     return {'profile':profile_data,'applications':results}
 @app.get('/api/admin/candidates/{student_id}/photo')
 def admin_candidate_photo(student_id:int,db:Session=Depends(get_db),u:User=Depends(require_admin)):
@@ -708,6 +713,121 @@ def admin_candidate_photo(student_id:int,db:Session=Depends(get_db),u:User=Depen
     path=Path(person.profile_photo); ext=path.suffix.lower()
     if path.parent.resolve()!=PROFILE_DIR.resolve() or ext not in PROFILE_TYPES: raise HTTPException(404,'No profile photo is available.')
     return FileResponse(path,media_type=PROFILE_TYPES[ext][0],headers={'Cache-Control':'private, no-store'})
+
+# ---------- account suspension (recruiters, student accounts only) ----------
+class SuspendInput(BaseModel):
+    reason:str=Field(default='',max_length=500)
+def _account_json(person):
+    suspended=is_suspended(person)
+    return {'account_status':'suspended' if suspended else 'active',
+            'suspended_at':person.suspended_at.isoformat()+'Z' if suspended else None,
+            'suspended_reason':(person.suspended_reason or '') if suspended else ''}
+def _student_account(db,student_id):
+    person=db.get(User,student_id)
+    if not person or person.role!='student': raise HTTPException(404,'Student not found.')
+    return person
+@app.post('/api/admin/students/{student_id}/suspend')
+def suspend_student(student_id:int,data:SuspendInput,db:Session=Depends(get_db),u:User=Depends(require_admin)):
+    person=_student_account(db,student_id)
+    if is_suspended(person): raise HTTPException(409,'This account is already suspended.')
+    person.suspended_at=datetime.utcnow(); person.suspended_by=u.id
+    person.suspended_reason=' '.join(data.reason.split())[:500] or None
+    person.token_version=int(person.token_version or 0)+1  # signs the student out of every open session
+    db.commit()
+    return {'student_id':person.id,**_account_json(person)}
+@app.post('/api/admin/students/{student_id}/reactivate')
+def reactivate_student(student_id:int,db:Session=Depends(get_db),u:User=Depends(require_admin)):
+    person=_student_account(db,student_id)
+    if not is_suspended(person): raise HTTPException(409,'This account is not suspended.')
+    person.suspended_at=None; person.suspended_reason=None; person.suspended_by=None
+    db.commit()
+    return {'student_id':person.id,**_account_json(person)}
+
+# ---------- candidate ranking (recruiters) ----------
+@app.get('/api/admin/ranking')
+def candidate_ranking(db:Session=Depends(get_db),u:User=Depends(require_admin),job_id:int|None=None,
+                      department:str|None=Query(default=None,max_length=120),batch:str|None=Query(default=None,max_length=40),
+                      ats_weight:int=Query(default=25,ge=0,le=100),aptitude_weight:int=Query(default=25,ge=0,le=100),
+                      coding_weight:int=Query(default=25,ge=0,le=100),interview_weight:int=Query(default=25,ge=0,le=100),
+                      complete_only:bool=False,limit:int=Query(default=100,ge=1,le=500)):
+    """Rank students by a weighted average of results HireX already stores. Practice tests and practice interviews are never used."""
+    svc=candidate_ranking_service
+    weights={'ats':ats_weight,'aptitude':aptitude_weight,'coding':coding_weight,'interview':interview_weight}
+    try: shares=svc.normalized_weights(weights)
+    except ValueError as exc: raise HTTPException(422,str(exc))
+    job=None
+    if job_id is not None:
+        job=db.get(Job,job_id)
+        if not job: raise HTTPException(404,'Job not found.')
+    def decoded(value,default):
+        try: return json.loads(value) if value else default
+        except (TypeError,ValueError): return default
+    students=db.query(User).filter(User.role=='student')
+    if department and department.strip(): students=students.filter(func.lower(func.trim(User.department))==department.strip().lower())
+    if batch and batch.strip(): students=students.filter(func.trim(User.academic_year)==batch.strip())
+    if job: students=students.filter(User.id.in_(db.query(Application.student_id).filter(Application.job_id==job.id)))
+    people=students.all(); ids=[person.id for person in people]
+    ats,aptitude,coding,interviews,tests={},{},{},{},{}
+    if ids:
+        # Latest up-to-date ATS analysis (for the chosen job when one is selected).
+        applications=db.query(Application).filter(Application.student_id.in_(ids))
+        if job: applications=applications.filter(Application.job_id==job.id)
+        for application in applications.all():
+            if not application.result or application.result.overall_score is None or _analysis_details(application)['is_stale']: continue
+            current=ats.get(application.student_id)
+            if current is None or application.result.created_at>current[1]:
+                ats[application.student_id]=(float(application.result.overall_score),application.result.created_at,application.job.title)
+        # Submitted, graded tests. Practice tests are left out; with a job, only that job's tests and tests for everyone.
+        attempts=(db.query(AssessmentAttempt,AssessmentExam).join(AssessmentExam,AssessmentExam.id==AssessmentAttempt.exam_id)
+                  .filter(AssessmentAttempt.user_id.in_(ids),AssessmentAttempt.status=='submitted',
+                          or_(AssessmentExam.is_practice.is_(False),AssessmentExam.is_practice.is_(None))))
+        if job: attempts=attempts.filter(or_(AssessmentExam.job_id==job.id,AssessmentExam.job_id.is_(None)))
+        attempts=attempts.all()
+        exam_ids={exam.id for _,exam in attempts}
+        coding_exams={mapping.exam_id for mapping in db.query(AssessmentExamQuestion).filter(AssessmentExamQuestion.exam_id.in_(exam_ids)).all()
+                      if (decoded(mapping.snapshot_json,{}) or {}).get('question_type')=='coding'} if exam_ids else set()
+        for attempt,exam in attempts:
+            state=decoded(attempt.result_json,{})
+            if not isinstance(state,dict): state={}
+            tests[attempt.user_id]=tests.get(attempt.user_id,0)+1
+            value=svc.aptitude_percentage(state)
+            if value is not None: aptitude.setdefault(attempt.user_id,[]).append(value)
+            if exam.id in coding_exams:
+                awarded={row.exam_question_id:row.marks_awarded for row in db.query(AssessmentResponse).filter_by(attempt_id=attempt.id).all()}
+                chosen=state.get('_variant_snapshots') if isinstance(state.get('_variant_snapshots'),dict) else {}
+                value=svc.coding_percentage((_snapshot_for(mapping,chosen),awarded.get(mapping.id)) for mapping in _delivered_mappings(db,exam,state))
+                if value is not None: coding.setdefault(attempt.user_id,[]).append(value)
+        # Completed recruiter AI interviews: the average answer score of each session.
+        sessions=db.query(InterviewSession).filter(InterviewSession.candidate_id.in_(ids),InterviewSession.status=='completed')
+        if job: sessions=sessions.join(Application,Application.id==InterviewSession.application_id).filter(Application.job_id==job.id)
+        sessions=sessions.all()
+        if sessions:
+            scores={}
+            for turn in db.query(InterviewTurn).filter(InterviewTurn.session_id.in_([row.id for row in sessions])).all():
+                evaluation=decoded(turn.evaluation_json,{})
+                score=evaluation.get('score') if isinstance(evaluation,dict) else None
+                if isinstance(score,(int,float)) and not isinstance(score,bool): scores.setdefault(turn.session_id,[]).append(float(score))
+            for row in sessions:
+                if scores.get(row.id): interviews.setdefault(row.candidate_id,[]).append(sum(scores[row.id])/len(scores[row.id]))
+    rows=[]
+    for person in people:
+        components={'ats':round(ats[person.id][0],1) if person.id in ats else None,'aptitude':svc.mean(aptitude.get(person.id,[])),
+                    'coding':svc.mean(coding.get(person.id,[])),'interview':svc.mean(interviews.get(person.id,[]))}
+        rows.append({'student_id':person.id,'name':person.name,'register_number':person.register_number,
+                     'department':(person.department or '').strip() or None,'batch':(person.academic_year or '').strip() or None,
+                     'account_status':'suspended' if is_suspended(person) else 'active','components':components,
+                     'evidence':{'ats_job':ats[person.id][2] if person.id in ats else None,'tests':tests.get(person.id,0),
+                                 'aptitude_tests':len(aptitude.get(person.id,[])),'coding_tests':len(coding.get(person.id,[])),
+                                 'interviews':len(interviews.get(person.id,[]))},
+                     **svc.combine(components,weights)})
+    ranked=svc.rank(rows,complete_only=complete_only)
+    departments=sorted({value.strip() for (value,) in db.query(User.department).filter(User.role=='student',User.department.isnot(None)).distinct() if value and value.strip()},key=str.casefold)
+    batches=sorted({value.strip() for (value,) in db.query(User.academic_year).filter(User.role=='student',User.academic_year.isnot(None)).distinct() if value and value.strip()})
+    return {'weights':weights,'weight_shares':shares,'labels':svc.LABELS,'job':{'id':job.id,'title':job.title} if job else None,
+            'filters':{'department':(department or '').strip() or None,'batch':(batch or '').strip() or None,'complete_only':complete_only},
+            'total':len(ranked),'limit':limit,'rows':ranked[:limit],'groups':svc.group_averages(ranked),
+            'options':{'departments':departments,'batches':batches},
+            'note':'Scores combine results already stored in HireX using the weights you chose. Practice tests and practice interviews are not used. Use the ranking to decide whom to review first, not as a hiring decision.'}
 
 @app.get('/api/admin/analytics')
 def analytics(db:Session=Depends(get_db),u:User=Depends(require_admin),department:str|None=None,register_number:str|None=None,search:str|None=None,job_id:int|None=None,status:str|None=None,min_score:float|None=Query(default=None,ge=0,le=100),max_score:float|None=Query(default=None,ge=0,le=100),date_from:date|None=None,date_to:date|None=None):
