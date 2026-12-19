@@ -16,7 +16,8 @@ from .notifications_api import notify
 from .services.interview_service import evaluate_answer, next_question, provider_status, strip_contact_details
 
 router = APIRouter(prefix="/api/interviews", tags=["AI interviews"])
-# A candidate may pause a live interview twice, for up to 10 minutes in total. Past that the clock runs again on its own.
+# A candidate may pause a live interview twice, for up to 10 minutes in total, and only between questions, so no
+# question is on screen during a break. Past the allowance the clock runs again on its own.
 MAX_PAUSES = 2
 PAUSE_LIMIT_SECONDS = 600
 PAUSED_MESSAGE = "This interview is paused. Continue it to carry on."
@@ -289,12 +290,14 @@ def resume(session_id: str, db: Session = Depends(get_db), user: User = Depends(
 
 @router.post("/{session_id}/pause")
 def pause(session_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """The candidate takes a break: the clock stops, up to the pause allowance."""
+    """The candidate takes a break between questions: the clock stops, up to the pause allowance."""
     row = _candidate_session(db, session_id, user)
     if row.status != "in_progress" or not row.started_at:
         raise HTTPException(409, "Only an interview in progress can be paused.")
     if row.paused_at:
         return _json(row, db)
+    if db.query(InterviewTurn).filter_by(session_id=row.id, answer=None).first():
+        raise HTTPException(409, "Submit your answer to the current question first. You can pause between questions.")
     now = datetime.utcnow()
     if int(row.pause_count or 0) >= MAX_PAUSES:
         raise HTTPException(409, f"You have already used the {MAX_PAUSES} pauses allowed in this interview.")
@@ -418,6 +421,7 @@ def record_events(session_id: str, data: EventsInput, db: Session = Depends(get_
     if row.status != "in_progress":
         raise HTTPException(409, "This interview is not in progress.")
     if row.paused_at:
+        # No question is on screen during a break (pauses happen only between questions), so leaving the tab is expected.
         return {"saved": False, "paused": True}
     allowed = {"page_hidden", "page_visible", "camera_ended"}
     now = datetime.utcnow()

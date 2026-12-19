@@ -284,7 +284,9 @@ class InterviewPauseHttpTests(RecruiterToolsHttpBase):
                                             scheduled_at=datetime.utcnow() - timedelta(minutes=5), started_at=datetime.utcnow() - timedelta(minutes=5),
                                             duration_minutes=30, grace_minutes=2, status="in_progress", context_json="{}")
             db.add(self.session); db.commit()
-            self.turn = InterviewTurn(session_id=self.session.id, sequence=1, question="Tell me about an API you built.", competency="APIs")
+            # The first question is already answered, so the candidate is between questions.
+            self.turn = InterviewTurn(session_id=self.session.id, sequence=1, question="Tell me about an API you built.", competency="APIs",
+                                      answer="An inventory API", response_id="r-1", evaluation_json=json.dumps({"score": 70}))
             db.add(self.turn); db.commit()
 
     def post(self, action, user=None, **kwargs):
@@ -300,6 +302,19 @@ class InterviewPauseHttpTests(RecruiterToolsHttpBase):
         with self.Session() as db:
             return [row.event_type for row in db.query(InterviewEvent).filter_by(session_id=self.session.id).order_by(InterviewEvent.occurred_at).all()]
 
+    def add_pending_question(self):
+        with self.Session() as db:
+            turn = InterviewTurn(session_id=self.session.id, sequence=2, question="How would you design an orders endpoint?", competency="API design")
+            db.add(turn); db.commit()
+            return turn.id
+
+    def test_pause_is_refused_while_a_question_is_waiting_for_an_answer(self):
+        self.add_pending_question()
+        refused = self.post("pause")
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn("between questions", refused.json()["detail"])
+        self.assertEqual(self.events(), [])
+
     def test_only_the_candidate_can_pause(self):
         self.assertEqual(self.post("pause", self.admin).status_code, 403)
         self.assertEqual(self.post("pause", self.bob).status_code, 403)
@@ -310,7 +325,7 @@ class InterviewPauseHttpTests(RecruiterToolsHttpBase):
         self.assertEqual(paused.status_code, 200, paused.text)
         self.assertEqual((paused.json()["paused"], paused.json()["pause_count"], paused.json()["pauses_left"]), (True, 1, MAX_PAUSES - 1))
         self.assertEqual(self.post("pause").json()["pause_count"], 1)  # pausing twice in a row is a no-op
-        self.assertEqual(self.post("question").status_code, 409)
+        self.assertEqual(self.post("question").status_code, 409)  # no new question during a break
         self.assertEqual(self.post("answer", json={"question_id": self.turn.id, "answer": "An inventory API"}).status_code, 409)
         self.assertEqual(self.post("events", json={"events": ["page_hidden"]}).json(), {"saved": False, "paused": True})
         self.shift_pause_start(120)
@@ -318,6 +333,7 @@ class InterviewPauseHttpTests(RecruiterToolsHttpBase):
         self.assertEqual(resumed.status_code, 200)
         self.assertFalse(resumed.json()["paused"])
         self.assertAlmostEqual(resumed.json()["paused_seconds"], 120, delta=3)
+        self.add_pending_question()
         question = self.post("question")
         self.assertEqual(question.status_code, 200, question.text)
         # 5 minutes since the start, 2 of them paused: about 27 of 30 minutes left.
@@ -357,9 +373,6 @@ class InterviewPauseHttpTests(RecruiterToolsHttpBase):
         self.assertEqual(self.post("pause").status_code, 409)
 
     def test_completing_a_paused_interview_closes_the_pause(self):
-        with self.Session() as db:
-            db.get(InterviewTurn, self.turn.id).answer = "Saved answer"
-            db.commit()
         self.post("pause")
         self.shift_pause_start(60)
         done = self.post("complete")
