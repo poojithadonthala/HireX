@@ -905,33 +905,60 @@ html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, 
 }
 
 /* =====================================================================
-   Loading / processing: a neon comet tracing an infinity loop
+   Loading / processing: a glowing glass shape that changes shape, turns
+   and drifts between the HireX green and blue (GlowLoader.jsx)
    ===================================================================== */
-.nx-infinity {
+.nx-glow {
+  --glow-a: 127 227 180; /* green */
+  --glow-b: 159 231 245; /* ice blue */
+  --glow-core: #050b10;
+  position: relative;
   display: inline-grid;
   place-items: center;
-  width: var(--nx-loader-w, 72px);
-  aspect-ratio: 3 / 2;
+  width: var(--nx-glow-size, 48px);
+  aspect-ratio: 1;
   flex: none;
   vertical-align: middle;
 }
-.nx-infinity svg { width: 100% !important; height: 100% !important; overflow: visible; animation: none !important; transform: none !important; }
-.nx-infinity path { fill: none; stroke-linecap: round; }
-.nx-inf-track { stroke: rgb(var(--nx-fg-rgb) / 9%); stroke-width: 1.4; }
-.nx-inf-tail, .nx-inf-head {
-  stroke: var(--nx-loader);
-  stroke-dasharray: var(--l) calc(100 - var(--l));
-  stroke-dashoffset: var(--l);
-  animation: nx-inf-run 1.9s linear infinite;
+html[data-theme="light"] .nx-glow { --glow-a: 19 150 96; --glow-b: 11 138 163; --glow-core: #f5fafb; }
+.nx-glow > * { grid-area: 1 / 1; }
+.nx-glow-halo {
+  width: 125%;
+  height: 125%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--glow-a) / 34%), rgb(var(--glow-b) / 12%) 45%, transparent 68%);
+  filter: blur(calc(var(--nx-glow-size, 48px) * .07));
+  animation: nx-glow-breathe 3.2s ease-in-out infinite;
 }
-.nx-inf-tail-1 { --l: 48; stroke-width: 1.4; opacity: .3; }
-.nx-inf-tail-2 { --l: 30; stroke-width: 2.3; opacity: .7; filter: drop-shadow(0 0 2px var(--nx-loader)); }
-.nx-inf-tail-3 { --l: 13; stroke-width: 3.2; filter: drop-shadow(0 0 3px var(--nx-loader)) drop-shadow(0 0 8px var(--nx-loader)); }
-.nx-inf-head { --l: .1; stroke: var(--nx-loader-head); stroke-width: 6; filter: drop-shadow(0 0 4px var(--nx-loader)) drop-shadow(0 0 12px var(--nx-loader)); }
-@keyframes nx-inf-run {
-  from { stroke-dashoffset: var(--l); }
-  to { stroke-dashoffset: calc(var(--l) - 100); }
+.nx-glow-shape {
+  width: 72%;
+  height: 72%;
+  padding: max(1.5px, calc(var(--nx-glow-size, 48px) * .028));
+  border-radius: 42% 58% 55% 45% / 48% 40% 60% 52%;
+  background: conic-gradient(rgb(var(--glow-a)), rgb(var(--glow-b)), rgb(var(--glow-a) / 55%), rgb(var(--glow-b)), rgb(var(--glow-a)));
+  box-shadow: 0 0 calc(var(--nx-glow-size, 48px) * .16) rgb(var(--glow-a) / 55%), 0 0 calc(var(--nx-glow-size, 48px) * .38) rgb(var(--glow-b) / 26%);
+  animation: nx-glow-morph 5.5s ease-in-out infinite, nx-glow-spin 7s linear infinite, nx-glow-hue 9s ease-in-out infinite;
 }
+.nx-glow-core {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 32% 26%, rgb(255 255 255 / 18%), transparent 40%),
+    radial-gradient(circle at 70% 82%, rgb(var(--glow-b) / 22%), transparent 55%),
+    var(--glow-core);
+  box-shadow: inset 0 0 calc(var(--nx-glow-size, 48px) * .14) rgb(var(--glow-a) / 42%);
+}
+@keyframes nx-glow-morph {
+  0%, 100% { border-radius: 42% 58% 55% 45% / 48% 40% 60% 52%; }
+  25% { border-radius: 58% 42% 38% 62% / 55% 60% 40% 45%; }
+  50% { border-radius: 40% 60% 62% 38% / 38% 52% 48% 62%; }
+  75% { border-radius: 60% 40% 45% 55% / 60% 42% 58% 40%; }
+}
+@keyframes nx-glow-spin { to { rotate: 360deg; } }
+@keyframes nx-glow-hue { 0%, 100% { filter: hue-rotate(0deg); } 50% { filter: hue-rotate(36deg); } }
+@keyframes nx-glow-breathe { 0%, 100% { opacity: .6; scale: .9; } 50% { opacity: 1; scale: 1.06; } }
 
 /* full-screen "Preparing your workspace" */
 .workspace-loading { display: grid !important; place-content: center; justify-items: center; text-align: center; gap: 6px; min-height: 100dvh; }
@@ -944,12 +971,12 @@ html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, 
   box-shadow: none !important;
   animation: none !important;
 }
-.workspace-loading .loading-mark .nx-infinity { --nx-loader-w: 132px; }
+.workspace-loading .loading-mark .nx-glow { --nx-glow-size: 104px; }
 .workspace-loading h1 { font-size: clamp(32px, 3.4vw, 44px) !important; margin: 0 !important; }
 .workspace-loading p { font-size: 15px !important; margin: 4px 0 0 !important; }
 
 /* inline "Processing resume…" and "Loading module analysis…" lines:
-   a glass pill with the loop and a light sheen passing over it */
+   a glass pill with the glow loader and a light sheen passing over it */
 .app :is(.processing, .final-loading) {
   position: relative;
   overflow: hidden;
@@ -974,7 +1001,10 @@ html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, 
   animation: nx-sheen 2.4s ease-in-out infinite;
   pointer-events: none;
 }
-.app :is(.processing, .final-loading) .nx-infinity { --nx-loader-w: 38px; }
+.app :is(.processing, .final-loading) .nx-glow { --nx-glow-size: 26px; }
+/* the glow loader replaces design-system.css's older spinner ring and tall box on this line */
+.app .final-loading { min-height: 0 !important; }
+.app .final-loading::before { content: none !important; }
 @keyframes nx-sheen { to { translate: 100% 0; } }
 
 /* =====================================================================
@@ -1059,7 +1089,8 @@ html[data-theme="light"] .auth-shell .auth-gauge::before { border-top-color: rgb
 
 @media (prefers-reduced-motion: reduce) {
   .app :is(.metric, .dashboard-summary-cards > div)::after { animation: none; }
-  .nx-inf-tail, .nx-inf-head { animation-duration: 6s; }
+  .nx-glow-shape { animation: nx-glow-morph 16s ease-in-out infinite; }
+  .nx-glow-halo { animation: none; }
   .app :is(.processing, .final-loading)::after { animation: none; display: none; }
   ::view-transition-new(root) { animation: none; }
 }
