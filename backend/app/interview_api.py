@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from .auth import current_user, require_admin
@@ -296,19 +296,36 @@ def pause(session_id: str, db: Session = Depends(get_db), user: User = Depends(c
         raise HTTPException(409, "Only an interview in progress can be paused.")
     if row.paused_at:
         return _json(row, db)
+    between_questions = "Submit your answer to the current question first. You can pause between questions."
     if db.query(InterviewTurn).filter_by(session_id=row.id, answer=None).first():
-        raise HTTPException(409, "Submit your answer to the current question first. You can pause between questions.")
+        raise HTTPException(409, between_questions)
     now = datetime.utcnow()
+    generating_since = now - timedelta(seconds=45)  # the same window question() uses for its generation claim
+    if row.generation_started_at and row.generation_started_at >= generating_since:
+        raise HTTPException(409, "Your next question is being prepared. You can pause after you answer it.")
     if int(row.pause_count or 0) >= MAX_PAUSES:
         raise HTTPException(409, f"You have already used the {MAX_PAUSES} pauses allowed in this interview.")
     if _pause_credit(row, now) >= PAUSE_LIMIT_SECONDS:
         raise HTTPException(409, f"You have used all {PAUSE_LIMIT_SECONDS // 60} minutes of pause time for this interview.")
     if _elapsed(row, now) >= row.duration_minutes * 60:
         raise HTTPException(409, "The interview time is over, so it cannot be paused. Finish your current answer.")
-    row.paused_at = now
-    row.pause_count = int(row.pause_count or 0) + 1
+    # Check and pause in one statement, so a question that starts generating or arrives meanwhile cannot slip into a break.
+    pending = db.query(InterviewTurn.id).filter(InterviewTurn.session_id == row.id, InterviewTurn.answer.is_(None)).exists()
+    claimed = db.query(InterviewSession).filter(
+        InterviewSession.id == row.id,
+        InterviewSession.status == "in_progress",
+        InterviewSession.paused_at.is_(None),
+        func.coalesce(InterviewSession.pause_count, 0) < MAX_PAUSES,
+        or_(InterviewSession.generation_started_at.is_(None), InterviewSession.generation_started_at < generating_since),
+        ~pending,
+    ).update({InterviewSession.paused_at: now, InterviewSession.pause_count: func.coalesce(InterviewSession.pause_count, 0) + 1},
+             synchronize_session=False)
+    if not claimed:
+        db.rollback()
+        raise HTTPException(409, between_questions)
     db.add(InterviewEvent(session_id=row.id, event_type="interview_paused", occurred_at=now))
     db.commit()
+    db.refresh(row)
     return _json(row, db)
 
 
@@ -381,6 +398,10 @@ def question(session_id: str, db: Session = Depends(get_db), user: User = Depend
             return {"question_id": current.id, "question": current.question, "competency": current.competency,
                     "remaining_seconds": max(0, deadline - int(elapsed))}
         raise HTTPException(409, "Another question is already being prepared for this interview turn.")
+    db.refresh(row)
+    if row.paused_at:
+        # The candidate paused while this question was being prepared: keep it for after the break, unseen.
+        raise HTTPException(409, PAUSED_MESSAGE)
     return {"question_id": turn.id, "question": turn.question, "competency": turn.competency,
             "remaining_seconds": max(0, deadline - int(elapsed))}
 

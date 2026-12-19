@@ -5,13 +5,14 @@ All data is synthetic and no AI provider is called.
 import json
 import unittest
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import main
+from app import interview_api, main
 from app.assessment_models import AssessmentAttempt, AssessmentExam, AssessmentExamQuestion, AssessmentResponse
 from app.auth import hash_password, token_for
 from app.database import ATSResult, Application, Base, Job, Resume, User, get_db
@@ -314,6 +315,34 @@ class InterviewPauseHttpTests(RecruiterToolsHttpBase):
         self.assertEqual(refused.status_code, 409)
         self.assertIn("between questions", refused.json()["detail"])
         self.assertEqual(self.events(), [])
+
+    def test_pause_is_refused_while_the_next_question_is_being_prepared(self):
+        with self.Session() as db:
+            db.get(InterviewSession, self.session.id).generation_started_at = datetime.utcnow() - timedelta(seconds=5)
+            db.commit()
+        refused = self.post("pause")
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn("being prepared", refused.json()["detail"])
+        with self.Session() as db:  # a generation claim older than 45 seconds is abandoned and no longer blocks a pause
+            db.get(InterviewSession, self.session.id).generation_started_at = datetime.utcnow() - timedelta(seconds=60)
+            db.commit()
+        self.assertEqual(self.post("pause").status_code, 200)
+
+    def test_a_question_that_arrives_during_a_pause_stays_hidden_until_continue(self):
+        def generate_while_candidate_pauses(*_args, **_kwargs):
+            with self.Session() as db:  # the pause lands while the question is being generated
+                row = db.get(InterviewSession, self.session.id)
+                row.paused_at = datetime.utcnow(); row.pause_count = 1
+                db.commit()
+            return {"question": "How would you version a public API?", "competency": "API design", "rationale": "r", "coverage": []}
+        with patch.object(interview_api, "next_question", side_effect=generate_while_candidate_pauses):
+            hidden = self.post("question")
+        self.assertEqual(hidden.status_code, 409)
+        self.assertNotIn("version a public API", hidden.text)
+        self.assertEqual(self.post("continue").status_code, 200)
+        shown = self.post("question")
+        self.assertEqual(shown.status_code, 200)
+        self.assertEqual(shown.json()["question"], "How would you version a public API?")
 
     def test_only_the_candidate_can_pause(self):
         self.assertEqual(self.post("pause", self.admin).status_code, 403)
