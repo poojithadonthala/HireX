@@ -1,0 +1,5 @@
+EfficientDet-Lite0 uint8 object detector model
+Source: https://storage.googleapis.com/mediapipe-tasks/object_detector/efficientdet_lite0_uint8.tflite
+Documentation: https://developers.google.com/edge/mediapipe/solutions/vision/object_detector/web_js
+SHA-256: 2E04C53BFEAC0AC2A30C057C7E2A777594CE39BAAAC35A92F74FB1E8C4FC4E0B
+Used locally in the browser to identify the COCO "cell phone" class. No video frames are sent to the API.

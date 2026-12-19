@@ -13,9 +13,10 @@ from sqlalchemy.orm import Session
 
 from ..assessment_models import AssessmentQuestion, AssessmentSubject, AssessmentTopic
 from .ai_provider import post_json
+from .code_runner import DEFAULT_TIME_LIMIT_SECONDS, LANGUAGES, MAX_SOURCE_CHARS, MAX_STDIN_CHARS, MAX_TEST_CASES
 
 
-QUESTION_TYPES = {"single_choice", "multiple_select", "numeric", "short_answer", "descriptive"}
+QUESTION_TYPES = {"single_choice", "multiple_select", "numeric", "short_answer", "descriptive", "coding"}
 DIFFICULTIES = {"easy", "medium", "hard"}
 
 
@@ -42,6 +43,73 @@ def normalized_options(options: list[Any] | None) -> list[dict[str, str]]:
         if text:
             values.append({"id": key, "text": text})
     return values
+
+
+def normalized_coding(coding: Any, correct_answer: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Clean a coding question's configuration and test cases into their stored shapes."""
+    config = coding if isinstance(coding, dict) else {}
+    languages = [str(item).strip().lower() for item in (config.get("languages") or []) if str(item).strip()]
+    languages = list(dict.fromkeys(languages))
+    starter = config.get("starter_code") if isinstance(config.get("starter_code"), dict) else {}
+    try:
+        time_limit = float(config.get("time_limit_seconds") or DEFAULT_TIME_LIMIT_SECONDS)
+    except (TypeError, ValueError):
+        time_limit = -1
+    answer = correct_answer if isinstance(correct_answer, dict) else {}
+    tests = []
+    for item in answer.get("test_cases") or []:
+        if isinstance(item, dict):
+            tests.append({
+                "input": str(item.get("input") or ""),
+                "expected_output": str(item.get("expected_output") if item.get("expected_output") is not None else ""),
+                "hidden": bool(item.get("hidden")),
+            })
+    return (
+        {"languages": languages, "starter_code": {str(key): str(value) for key, value in starter.items() if str(value).strip()}, "time_limit_seconds": time_limit},
+        {"test_cases": tests},
+    )
+
+
+def _coding_issues(data: dict[str, Any]) -> list[str]:
+    issues: list[str] = []
+    config, answer = normalized_coding(data.get("coding"), data.get("correct_answer"))
+    if not config["languages"]:
+        issues.append("Choose at least one programming language for a coding question.")
+    unknown = [item for item in config["languages"] if item not in LANGUAGES]
+    if unknown:
+        issues.append(f"Unsupported programming language: {', '.join(unknown)}.")
+    if any(key not in config["languages"] for key in config["starter_code"]):
+        issues.append("Starter code can only be given for the selected languages.")
+    if any(len(value) > MAX_SOURCE_CHARS for value in config["starter_code"].values()):
+        issues.append(f"Starter code must be at most {MAX_SOURCE_CHARS} characters.")
+    if not 0.5 <= config["time_limit_seconds"] <= 10:
+        issues.append("The time limit must be between 0.5 and 10 seconds.")
+    tests = answer["test_cases"]
+    if not tests:
+        issues.append("Add at least one test case.")
+    if len(tests) > MAX_TEST_CASES:
+        issues.append(f"A coding question can have at most {MAX_TEST_CASES} test cases.")
+    if tests and all(test["hidden"] for test in tests):
+        issues.append("Add at least one sample test case that candidates can see.")
+    if any(len(test["input"]) > MAX_STDIN_CHARS or len(test["expected_output"]) > MAX_STDIN_CHARS for test in tests):
+        issues.append(f"Test input and expected output must each be at most {MAX_STDIN_CHARS} characters.")
+    if any(not test["expected_output"].strip() for test in tests):
+        issues.append("Every test case needs an expected output.")
+    if float(data.get("negative_marks") or 0) > 0:
+        issues.append("Coding questions are marked by test cases passed and cannot use negative marks.")
+    return issues
+
+
+def coding_public(config: dict[str, Any], answer: Any) -> dict[str, Any]:
+    """What a candidate may see about a coding question: languages, starter code and the visible sample tests."""
+    tests = (answer or {}).get("test_cases") or [] if isinstance(answer, dict) else []
+    return {
+        "languages": list(config.get("languages") or []),
+        "starter_code": dict(config.get("starter_code") or {}),
+        "time_limit_seconds": config.get("time_limit_seconds") or DEFAULT_TIME_LIMIT_SECONDS,
+        "sample_tests": [{"input": test.get("input", ""), "expected_output": test.get("expected_output", "")} for test in tests if not test.get("hidden")],
+        "test_count": len(tests),
+    }
 
 
 def validate_question(data: dict[str, Any], db: Session | None = None, *, check_duplicate: bool = False) -> list[str]:
@@ -89,6 +157,8 @@ def validate_question(data: dict[str, Any], db: Session | None = None, *, check_
         rubric = data.get("rubric") or []
         if not rubric:
             issues.append("Add evaluation criteria before using a descriptive question.")
+    elif kind == "coding":
+        issues.extend(_coding_issues(data))
     if check_duplicate and db and prompt:
         if db.query(AssessmentQuestion.id).filter(AssessmentQuestion.fingerprint == fingerprint(prompt), AssessmentQuestion.active.is_(True)).first():
             issues.append("A question with the same normalized wording is already in the question bank.")
@@ -113,6 +183,7 @@ def question_snapshot(question: AssessmentQuestion) -> dict[str, Any]:
         "marks": question.marks,
         "negative_marks": question.negative_marks,
         "tolerance": question.tolerance,
+        **({"coding": coding_public(decode(question.coding_json, {}), decode(question.correct_answer_json))} if question.question_type == "coding" else {}),
     }
 
 

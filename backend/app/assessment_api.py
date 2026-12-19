@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from .assessment_models import (
     AssessmentAssignment,
     AssessmentAttempt,
+    AssessmentAttemptEvent,
     AssessmentExam,
     AssessmentExamQuestion,
     AssessmentQuestion,
@@ -30,6 +31,14 @@ from .assessment_models import (
 from .auth import current_user, require_admin
 from .database import Application, Job, User, get_db
 from .notifications_api import notify, notify_many
+from .services.code_runner import (
+    LANGUAGES as CODE_LANGUAGES,
+    MAX_SOURCE_CHARS,
+    CodeRunnerUnavailable,
+    capabilities as code_runner_capabilities,
+    run_tests,
+    runner_configured,
+)
 from .services.assessment_service import (
     DIFFICULTIES,
     QUESTION_TYPES,
@@ -37,6 +46,7 @@ from .services.assessment_service import (
     decode,
     fingerprint,
     generate_ai_questions,
+    normalized_coding,
     normalized_options,
     public_question,
     question_snapshot,
@@ -104,6 +114,7 @@ class QuestionInput(BaseModel):
     negative_marks: float = Field(default=0, ge=0, le=100)
     tolerance: float = Field(default=0, ge=0, le=1000000)
     source: str = "manual"
+    coding: dict[str, Any] | None = None
 
 
 class ExamInput(BaseModel):
@@ -125,6 +136,9 @@ class ExamInput(BaseModel):
     shuffle_questions: bool = False
     shuffle_options: bool = False
     sections: list[dict[str, Any]] = []
+    adaptive: bool = False
+    adaptive_question_count: int | None = Field(default=None, ge=1, le=100)
+    monitoring: str = "off"
 
 
 class QuestionImportInput(BaseModel):
@@ -135,6 +149,22 @@ class AnswerInput(BaseModel):
     answer: Any = None
     marked_for_review: bool = False
     seconds_spent: int = Field(default=0, ge=0, le=36000)
+
+
+class CodeRunInput(BaseModel):
+    language: str = Field(min_length=1, max_length=20)
+    source: str = Field(min_length=1, max_length=MAX_SOURCE_CHARS)
+
+
+class MonitoringEventInput(BaseModel):
+    type: str = Field(min_length=1, max_length=40)
+    duration_seconds: int | None = Field(default=None, ge=1, le=3600)
+    # How long before this request the event began; events are sent in batches every few seconds.
+    seconds_ago: int = Field(default=0, ge=0, le=7200)
+
+
+class MonitoringEventsInput(BaseModel):
+    events: list[MonitoringEventInput] = Field(min_length=1, max_length=20)
 
 
 class ManualGradeInput(BaseModel):
@@ -170,6 +200,44 @@ def _exam_questions(db: Session, exam_id: int) -> list[AssessmentExamQuestion]:
     return db.query(AssessmentExamQuestion).filter_by(exam_id=exam_id).order_by(AssessmentExamQuestion.position).all()
 
 
+MONITORING_MODES = {"off", "browser", "camera"}
+DIFFICULTY_LEVELS = ["easy", "medium", "hard"]
+
+
+def _exam_options(exam: AssessmentExam) -> dict[str, Any]:
+    options = decode(exam.audience_data, {}).get("_assessment_options", {})
+    return options if isinstance(options, dict) else {}
+
+
+def _options_from_input(data: ExamInput) -> dict[str, Any]:
+    if data.monitoring not in MONITORING_MODES:
+        raise HTTPException(422, "Monitoring must be off, browser, or camera.")
+    if data.adaptive and data.question_delivery != "same":
+        raise HTTPException(422, "Adaptive tests give every student questions from one shared pool, so topic variants cannot be used.")
+    if data.adaptive and not data.adaptive_question_count:
+        raise HTTPException(422, "Choose how many questions each student answers in the adaptive test.")
+    return {
+        "shuffle_questions": data.shuffle_questions and not data.adaptive,
+        "shuffle_options": data.shuffle_options,
+        "adaptive_question_count": data.adaptive_question_count if data.adaptive else None,
+        "monitoring": data.monitoring,
+    }
+
+
+def _check_adaptive_pool(db: Session, exam: AssessmentExam) -> None:
+    if exam.adaptive and int(_exam_options(exam).get("adaptive_question_count") or 0) > len(_exam_questions(db, exam.id)):
+        raise HTTPException(422, "The adaptive question count cannot be larger than the number of questions in the pool.")
+
+
+def _monitoring_mode(exam: AssessmentExam) -> str:
+    mode = _exam_options(exam).get("monitoring") or "off"
+    return mode if mode in MONITORING_MODES and not exam.is_practice else "off"
+
+
+def _snapshot_for(mapping: AssessmentExamQuestion, chosen: dict[str, Any]) -> dict[str, Any]:
+    return chosen.get(str(mapping.id)) or decode(mapping.snapshot_json, {})
+
+
 def _exam_json(db: Session, exam: AssessmentExam, *, include_questions: bool = False) -> dict[str, Any]:
     mappings = _exam_questions(db, exam.id)
     result = {
@@ -192,6 +260,9 @@ def _exam_json(db: Session, exam: AssessmentExam, *, include_questions: bool = F
         "job_id": exam.job_id,
         "is_practice": exam.is_practice,
         "adaptive": exam.adaptive,
+        "adaptive_question_count": _exam_options(exam).get("adaptive_question_count") if exam.adaptive else None,
+        "monitoring": _monitoring_mode(exam),
+        "has_coding": any(decode(row.snapshot_json, {}).get("question_type") == "coding" for row in mappings),
         "question_count": len(mappings),
         "question_delivery": "variants" if any(len(decode(row.snapshot_json, {}).get("variant_snapshots", [])) > 1 for row in mappings) else "same",
         "max_marks": round(sum(float(decode(row.snapshot_json, {}).get("marks", 0)) for row in mappings), 2),
@@ -248,6 +319,11 @@ def _validated_question_input(data: QuestionInput, db: Session, *, source: str, 
     question["difficulty"] = question["difficulty"].lower()
     question["question_type"] = question["question_type"].lower()
     question["options"] = normalized_options(question["options"])
+    if question["question_type"] == "coding":
+        question["options"] = []
+        question["coding"], question["correct_answer"] = normalized_coding(question.get("coding"), question.get("correct_answer"))
+    else:
+        question["coding"] = None
     issues = validate_question(question)
     if question["difficulty"] not in DIFFICULTIES:
         issues.append("Difficulty must be easy, medium, or hard.")
@@ -280,6 +356,7 @@ def _store_question(db: Session, question: dict[str, Any], creator: int | None, 
         "explanation": question.get("explanation", "").strip(),
         "concept": question.get("concept", "").strip(),
         "rubric_json": json.dumps(question.get("rubric") or []),
+        "coding_json": json.dumps(question.get("coding") or {}) if question["question_type"] == "coding" else "{}",
         "marks": float(question["marks"]),
         "negative_marks": float(question.get("negative_marks") or 0),
         "tolerance": float(question.get("tolerance") or 0),
@@ -428,13 +505,15 @@ def _new_exam(data: ExamInput, owner: User, db: Session, *, is_practice: bool = 
         title=data.title.strip(), description=data.description.strip(), assessment_type=data.assessment_type,
         status="draft", duration_minutes=data.duration_minutes, passing_marks=data.passing_marks,
         attempt_limit=data.attempt_limit, starts_at=start, ends_at=end, answer_release=data.answer_release,
-        audience="all" if is_practice else data.audience, audience_data=json.dumps(data.audience_data | {"_assessment_options": {"shuffle_questions": data.shuffle_questions, "shuffle_options": data.shuffle_options}}),
-        job_id=None if is_practice else data.job_id, is_practice=is_practice,
+        audience="all" if is_practice else data.audience, audience_data=json.dumps(data.audience_data | {"_assessment_options": _options_from_input(data)}),
+        job_id=None if is_practice else data.job_id, is_practice=is_practice, adaptive=bool(data.adaptive) and not is_practice,
         created_by=owner.id,
     )
     db.add(exam)
     db.flush()
     _replace_exam_questions(db, exam, data.question_ids, data.sections, data.variant_groups)
+    db.flush()
+    _check_adaptive_pool(db, exam)
     if not is_practice:
         _assignments_for_exam(db, exam, owner.id)
     db.commit()
@@ -459,25 +538,181 @@ def _publish_validation(db: Session, exam: AssessmentExam) -> list[str]:
             question_issues = validate_question(variant)
             if question_issues:
                 issues.extend(f"{label}: {issue}" for issue in question_issues)
-    if exam.passing_marks > total:
+    if exam.passing_marks > total and not exam.adaptive:
         issues.append("Passing marks cannot exceed the total marks.")
+    if any(decode(mapping.snapshot_json, {}).get("question_type") == "coding" for mapping in mappings) and not runner_configured():
+        issues.append("This test has coding questions, but no code runner is configured. Set HIREX_JUDGE0_URL on the server, then publish.")
+    if exam.adaptive:
+        count = int(_exam_options(exam).get("adaptive_question_count") or 0)
+        if not 1 <= count <= len(mappings):
+            issues.append("The adaptive question count must be between 1 and the number of questions in the pool.")
     return issues
+
+
+AUTO_GRADED_TYPES = {"single_choice", "multiple_select", "numeric", "short_answer"}
+
+
+def _blank_answer(question: dict[str, Any], answer: Any) -> bool:
+    if question.get("question_type") == "coding":
+        return not (isinstance(answer, dict) and str(answer.get("source") or "").strip())
+    return answer is None or answer == "" or answer == []
+
+
+def _delivered_mappings(db: Session, exam: AssessmentExam, state: dict[str, Any]) -> list[AssessmentExamQuestion]:
+    """The attempt's questions in delivery order; an adaptive attempt only has the questions it has reached."""
+    mappings = _exam_questions(db, exam.id)
+    order = state.get("_question_order", []) if isinstance(state, dict) else []
+    if not order:
+        return mappings
+    by_id = {mapping.id: mapping for mapping in mappings}
+    delivered = [by_id[item] for item in order if item in by_id]
+    if exam.adaptive:
+        return delivered
+    return delivered + [mapping for mapping in mappings if mapping.id not in order]
+
+
+def _next_level(level: str, correct: bool | None) -> str:
+    index = DIFFICULTY_LEVELS.index(level) if level in DIFFICULTY_LEVELS else 1
+    if correct is True:
+        index = min(len(DIFFICULTY_LEVELS) - 1, index + 1)
+    elif correct is False:
+        index = max(0, index - 1)
+    return DIFFICULTY_LEVELS[index]
+
+
+def _adaptive_pick(rows: list[AssessmentExamQuestion], chosen: dict[str, Any], used: set[int], target: str) -> AssessmentExamQuestion | None:
+    """A random unused question at the target difficulty, or at the nearest difficulty that still has questions."""
+    remaining = [row for row in rows if row.id not in used]
+    if not remaining:
+        return None
+    target_index = DIFFICULTY_LEVELS.index(target) if target in DIFFICULTY_LEVELS else 1
+
+    def distance(row: AssessmentExamQuestion) -> int:
+        level = str(_snapshot_for(row, chosen).get("difficulty") or "medium").lower()
+        return abs((DIFFICULTY_LEVELS.index(level) if level in DIFFICULTY_LEVELS else 1) - target_index)
+
+    best = min(distance(row) for row in remaining)
+    return random.choice([row for row in remaining if distance(row) == best])
+
+
+def _adaptive_signal(question: dict[str, Any], response: AssessmentResponse | None) -> bool | None:
+    """Whether the answer was right (None when it can't be marked instantly, e.g. coding or written answers)."""
+    if question.get("question_type") not in AUTO_GRADED_TYPES:
+        return None
+    answer = decode(response.answer_json) if response else None
+    if _blank_answer(question, answer):
+        return False
+    return answers_equal(question, answer)
+
+
+def _adaptive_advance(db: Session, attempt: AssessmentAttempt, exam: AssessmentExam, *, use_current_answer: bool = True) -> bool:
+    state = decode(attempt.result_json, {})
+    adaptive = dict(state.get("_adaptive") or {})
+    order = list(state.get("_question_order") or [])
+    if len(order) >= int(adaptive.get("count") or 0):
+        return False
+    rows = _exam_questions(db, exam.id)
+    chosen = state.get("_variant_snapshots", {})
+    level = adaptive.get("level") or "medium"
+    if use_current_answer and order:
+        current = db.get(AssessmentExamQuestion, order[-1])
+        response = db.query(AssessmentResponse).filter_by(attempt_id=attempt.id, exam_question_id=order[-1]).first()
+        level = _next_level(level, _adaptive_signal(_snapshot_for(current, chosen), response))
+    row = _adaptive_pick(rows, chosen, set(order), level)
+    if row is None:
+        return False
+    order.append(row.id)
+    adaptive["level"] = level
+    adaptive["path"] = list(adaptive.get("path") or []) + [{"exam_question_id": row.id, "difficulty": _snapshot_for(row, chosen).get("difficulty")}]
+    state["_question_order"], state["_adaptive"] = order, adaptive
+    attempt.result_json = json.dumps(state)
+    return True
+
+
+def _pending_coding_checks(db: Session, attempt: AssessmentAttempt, exam: AssessmentExam, *, only: int | None = None, force: bool = False) -> list[tuple[AssessmentResponse, dict[str, Any], dict[str, Any]]]:
+    state = decode(attempt.result_json, {})
+    chosen = state.get("_variant_snapshots", {}) if isinstance(state, dict) else {}
+    responses = {row.exam_question_id: row for row in db.query(AssessmentResponse).filter_by(attempt_id=attempt.id).all()}
+    work = []
+    for mapping in _delivered_mappings(db, exam, state):
+        question = _snapshot_for(mapping, chosen)
+        response = responses.get(mapping.id)
+        if question.get("question_type") != "coding" or not response or (only and mapping.id != only):
+            continue
+        answer = decode(response.answer_json)
+        if _blank_answer(question, answer) or (response.is_correct is not None and not force):
+            continue
+        work.append((response, question, answer))
+    return work
+
+
+def _run_coding_checks(work: list[tuple[AssessmentResponse, dict[str, Any], dict[str, Any]]]) -> list[tuple[AssessmentResponse, dict[str, Any], dict[str, Any] | None, str | None]]:
+    """Run code on Judge0. Call this before changing anything in the session so no database lock is held while code runs."""
+    results = []
+    unavailable: str | None = None
+    for response, question, answer in work:
+        if unavailable:
+            results.append((response, question, None, unavailable))
+            continue
+        coding = question.get("coding") or {}
+        language = str(answer.get("language") or "")
+        if language not in (coding.get("languages") or []):
+            results.append((response, question, None, "The answer uses a language this question does not allow."))
+            continue
+        try:
+            outcome = run_tests(language, str(answer.get("source") or ""), (question.get("correct_answer") or {}).get("test_cases") or [],
+                                time_limit=float(coding.get("time_limit_seconds") or 2))
+            results.append((response, question, outcome, None))
+        except CodeRunnerUnavailable as error:
+            unavailable = str(error)
+            results.append((response, question, None, unavailable))
+    return results
+
+
+def _apply_coding_results(results: list[tuple[AssessmentResponse, dict[str, Any], dict[str, Any] | None, str | None]]) -> None:
+    for response, question, outcome, error in results:
+        if outcome is None:
+            response.is_correct = None
+            response.marks_awarded = 0
+            response.evaluation_json = json.dumps({"error": error or "The code could not be checked."})
+            continue
+        marks = float(question.get("marks") or 0)
+        total = int(outcome.get("total") or 0)
+        response.marks_awarded = round(marks * int(outcome.get("passed") or 0) / total, 2) if total else 0
+        response.is_correct = bool(total) and outcome.get("passed") == total
+        response.evaluation_json = json.dumps(outcome)
+
+
+MONITORING_EVENT_TYPES = {
+    "browser": {"monitoring_started", "page_hidden", "window_blur", "copy_attempt", "large_paste", "fullscreen_exit"},
+    "camera": {"no_face", "multiple_faces", "phone_visible", "sound_activity", "camera_stopped", "microphone_stopped", "monitoring_unavailable"},
+}
+MAX_EVENTS_PER_ATTEMPT = 500
+
+
+def _monitoring_json(db: Session, attempt: AssessmentAttempt, exam: AssessmentExam) -> dict[str, Any]:
+    rows = db.query(AssessmentAttemptEvent).filter_by(attempt_id=attempt.id).order_by(AssessmentAttemptEvent.occurred_at, AssessmentAttemptEvent.id).all()
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row.event_type] = counts.get(row.event_type, 0) + 1
+    return {
+        "mode": _monitoring_mode(exam),
+        "events": [{"type": row.event_type, "duration_seconds": row.duration_seconds, "occurred_at": row.occurred_at.replace(tzinfo=timezone.utc).isoformat()} for row in rows],
+        "counts": counts,
+        "note": "Context recorded during the test for human review. It is not evidence of misconduct and does not change the score.",
+    }
 
 
 def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin: bool = False) -> dict[str, Any]:
     exam = _exam_or_404(db, attempt.exam_id)
     if not admin and user.id != attempt.user_id:
         raise HTTPException(404, "Assessment attempt not found.")
-    mappings = _exam_questions(db, exam.id)
     responses = {row.exam_question_id: row for row in db.query(AssessmentResponse).filter_by(attempt_id=attempt.id).all()}
     allowed = admin or attempt.status != "in_progress" and _answers_released(exam)
     attempt_state = decode(attempt.result_json, {})
     chosen_snapshots = attempt_state.get("_variant_snapshots", {}) if isinstance(attempt_state, dict) else {}
-    question_order = attempt_state.get("_question_order", []) if isinstance(attempt_state, dict) else []
-    order = attempt_state.get("_question_order", []) if isinstance(attempt_state, dict) else []
-    if order:
-        by_id = {mapping.id: mapping for mapping in mappings}
-        mappings = [by_id[item] for item in order if item in by_id] + [mapping for mapping in mappings if mapping.id not in order]
+    mappings = _delivered_mappings(db, exam, attempt_state if isinstance(attempt_state, dict) else {})
+    adaptive_state = attempt_state.get("_adaptive") if isinstance(attempt_state, dict) else None
     result = {
         "id": attempt.id,
         "exam_id": exam.id,
@@ -497,7 +732,9 @@ def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin:
         "unanswered_count": attempt.unanswered_count,
         "time_taken_seconds": attempt.time_taken_seconds,
         "answers_released": allowed,
-        "result": {key: value for key, value in attempt_state.items() if key not in {"_variant_snapshots", "_question_order"}} if isinstance(attempt_state, dict) else {},
+        "result": {key: value for key, value in attempt_state.items() if not str(key).startswith("_")} if isinstance(attempt_state, dict) else {},
+        "adaptive": {"total": int(adaptive_state.get("count") or 0), "delivered": len(mappings)} if exam.adaptive and isinstance(adaptive_state, dict) else None,
+        "monitoring": _monitoring_json(db, attempt, exam) if (admin or attempt.status != "in_progress") else {"mode": _monitoring_mode(exam)},
         "questions": [],
     }
     for mapping in mappings:
@@ -517,6 +754,8 @@ def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin:
                 "marks_awarded": response.marks_awarded,
                 "grader_feedback": response.grader_feedback,
             })
+            if snapshot.get("question_type") == "coding":
+                question["evaluation"] = decode(response.evaluation_json, {})
         result["questions"].append(question)
     return result
 
@@ -530,14 +769,17 @@ def _answers_released(exam: AssessmentExam) -> bool:
 
 
 def _calculate_attempt(db: Session, attempt: AssessmentAttempt, exam: AssessmentExam) -> None:
-    mappings = _exam_questions(db, exam.id)
     responses = {
         row.exam_question_id: row
         for row in db.query(AssessmentResponse).filter_by(attempt_id=attempt.id).all()
     }
     attempt_state = decode(attempt.result_json, {})
-    chosen_snapshots = attempt_state.get("_variant_snapshots", {}) if isinstance(attempt_state, dict) else {}
-    question_order = attempt_state.get("_question_order", []) if isinstance(attempt_state, dict) else []
+    if not isinstance(attempt_state, dict):
+        attempt_state = {}
+    chosen_snapshots = attempt_state.get("_variant_snapshots", {})
+    question_order = attempt_state.get("_question_order", [])
+    adaptive_state = attempt_state.get("_adaptive")
+    mappings = _delivered_mappings(db, exam, attempt_state)
     max_marks = sum(float((chosen_snapshots.get(str(mapping.id)) or decode(mapping.snapshot_json, {})).get("marks") or 0) for mapping in mappings)
     total = 0.0
     correct = incorrect = unanswered = 0
@@ -557,13 +799,13 @@ def _calculate_attempt(db: Session, attempt: AssessmentAttempt, exam: Assessment
         for bucket, label in ((categories, key), (subjects, subject), (topics, topic), (difficulties, str(question.get("difficulty") or "unknown").title())):
             entry = bucket.setdefault(label, {"score": 0.0, "max_marks": 0.0, "correct": 0, "incorrect": 0, "unanswered": 0})
             entry["max_marks"] += marks
-        if not response or decode(response.answer_json) is None or decode(response.answer_json) == "":
+        if not response or _blank_answer(question, decode(response.answer_json)):
             unanswered += 1
             for bucket, label in ((categories, key), (subjects, subject), (topics, topic), (difficulties, str(question.get("difficulty") or "unknown").title())):
                 bucket[label]["unanswered"] += 1
             continue
         time_by_question.append(response.seconds_spent)
-        if question.get("question_type") == "descriptive" and response.is_correct is None:
+        if question.get("question_type") in {"descriptive", "coding"} and response.is_correct is None:
             pending_manual = True
             continue
         if response.is_correct is None:
@@ -613,8 +855,10 @@ def _calculate_attempt(db: Session, attempt: AssessmentAttempt, exam: Assessment
         "recommendations": recommendations,
         "passed": attempt.score >= exam.passing_marks,
         "manual_review_pending": pending_manual,
+        "difficulty_path": [str(item.get("difficulty") or "") for item in (adaptive_state or {}).get("path", [])] if exam.adaptive else [],
         "_variant_snapshots": chosen_snapshots,
         "_question_order": question_order,
+        **({"_adaptive": adaptive_state} if adaptive_state else {}),
     }
     attempt.status = "pending_review" if pending_manual else "submitted"
     attempt.result_json = json.dumps(result)
@@ -623,7 +867,15 @@ def _calculate_attempt(db: Session, attempt: AssessmentAttempt, exam: Assessment
 def _submit_attempt(db: Session, attempt: AssessmentAttempt, exam: AssessmentExam) -> None:
     if attempt.status != "in_progress":
         return
+    # Run code first, while nothing in the session has changed, so SQLite is not locked during code runs.
+    coding_results = _run_coding_checks(_pending_coding_checks(db, attempt, exam))
+    if exam.adaptive:
+        # Questions the student never reached still count as unanswered.
+        while _adaptive_advance(db, attempt, exam, use_current_answer=False):
+            pass
     attempt.submitted_at = _now()
+    _apply_coding_results(coding_results)
+    db.flush()
     _calculate_attempt(db, attempt, exam)
     if not exam.is_practice:
         student = db.get(User, attempt.user_id)
@@ -654,8 +906,8 @@ def _student_exam_json(db: Session, exam: AssessmentExam, user: User) -> dict[st
         "description": exam.description,
         "assessment_type": exam.assessment_type,
         "duration_minutes": exam.duration_minutes,
-        "question_count": len(_exam_questions(db, exam.id)),
-        "max_marks": _exam_json(db, exam)["max_marks"],
+        "question_count": int(_exam_options(exam).get("adaptive_question_count") or 0) if exam.adaptive else len(_exam_questions(db, exam.id)),
+        "max_marks": None if exam.adaptive else _exam_json(db, exam)["max_marks"],
         "passing_marks": exam.passing_marks,
         "starts_at": exam.starts_at.replace(tzinfo=timezone.utc).isoformat() if exam.starts_at else None,
         "ends_at": exam.ends_at.replace(tzinfo=timezone.utc).isoformat() if exam.ends_at else None,
@@ -664,6 +916,8 @@ def _student_exam_json(db: Session, exam: AssessmentExam, user: User) -> dict[st
         "attempt_limit": exam.attempt_limit,
         "attempt_id": current.id if current else None,
         "is_practice": exam.is_practice,
+        "adaptive": exam.adaptive,
+        "monitoring": _monitoring_mode(exam),
     }
 
 
@@ -917,10 +1171,13 @@ def update_exam(exam_id: int, data: ExamInput, db: Session = Depends(get_db), us
     for key in ("title", "description", "assessment_type", "duration_minutes", "passing_marks", "attempt_limit", "answer_release", "audience", "job_id"):
         setattr(exam, key, getattr(data, key))
     exam.starts_at, exam.ends_at = start, end
-    exam.audience_data = json.dumps(data.audience_data | {"_assessment_options": {"shuffle_questions": data.shuffle_questions, "shuffle_options": data.shuffle_options}})
+    exam.audience_data = json.dumps(data.audience_data | {"_assessment_options": _options_from_input(data)})
+    exam.adaptive = bool(data.adaptive)
     db.query(AssessmentExamQuestion).filter_by(exam_id=exam.id).delete()
     db.query(AssessmentAssignment).filter_by(exam_id=exam.id).delete()
     _replace_exam_questions(db, exam, data.question_ids, data.sections, data.variant_groups)
+    db.flush()
+    _check_adaptive_pool(db, exam)
     _assignments_for_exam(db, exam, user.id)
     db.commit(); db.refresh(exam)
     return _exam_json(db, exam, include_questions=True)
@@ -935,7 +1192,7 @@ def duplicate_exam(exam_id: int, db: Session = Depends(get_db), user: User = Dep
         assessment_type=original.assessment_type, status="draft", duration_minutes=original.duration_minutes,
         passing_marks=original.passing_marks, attempt_limit=original.attempt_limit,
         answer_release=original.answer_release, audience="all", audience_data=json.dumps({"_assessment_options": decode(original.audience_data, {}).get("_assessment_options", {})}),
-        created_by=user.id, is_practice=False,
+        created_by=user.id, is_practice=False, adaptive=original.adaptive,
     )
     db.add(duplicate); db.flush()
     for mapping in mappings:
@@ -1026,6 +1283,7 @@ def _practice_pool_query(db: Session, request: dict[str, Any]):
     if topic_ids: query = query.filter(AssessmentQuestion.topic_id.in_([int(item) for item in topic_ids]))
     if request.get("category"): query = query.filter(func.lower(AssessmentQuestion.category) == str(request["category"]).lower())
     if difficulty != "mixed": query = query.filter_by(difficulty=difficulty)
+    if not runner_configured(): query = query.filter(AssessmentQuestion.question_type != "coding")
     return query
 
 
@@ -1092,7 +1350,14 @@ def _start_attempt(db: Session, exam: AssessmentExam, user: User) -> dict[str, A
     if exam_options.get("shuffle_questions"):
         random.shuffle(question_order)
     max_marks = sum(float((chosen_snapshots.get(str(row.id)) or decode(row.snapshot_json, {})).get("marks") or 0) for row in rows)
-    attempt = AssessmentAttempt(exam_id=exam.id, user_id=user.id, max_marks=max_marks, result_json=json.dumps({"_variant_snapshots": chosen_snapshots, "_question_order": question_order}))
+    state: dict[str, Any] = {"_variant_snapshots": chosen_snapshots, "_question_order": question_order}
+    if exam.adaptive:
+        count = min(len(rows), int(exam_options.get("adaptive_question_count") or len(rows)))
+        first = _adaptive_pick(rows, chosen_snapshots, set(), "medium")
+        state["_question_order"] = [first.id]
+        state["_adaptive"] = {"count": count, "level": "medium", "path": [{"exam_question_id": first.id, "difficulty": _snapshot_for(first, chosen_snapshots).get("difficulty")}]}
+        max_marks = 0
+    attempt = AssessmentAttempt(exam_id=exam.id, user_id=user.id, max_marks=max_marks, result_json=json.dumps(state))
     db.add(attempt); db.commit(); db.refresh(attempt)
     return _attempt_json(db, attempt, user)
 
@@ -1137,6 +1402,19 @@ def save_answer(attempt_id: int, exam_question_id: int, data: AnswerInput, db: S
         raise HTTPException(409, "Time is up. Your saved answers were submitted automatically.")
     mapping = db.get(AssessmentExamQuestion, exam_question_id)
     if not mapping or mapping.exam_id != exam.id: raise HTTPException(404, "Question is not part of this assessment.")
+    state = decode(attempt.result_json, {})
+    if exam.adaptive:
+        order = state.get("_question_order") or []
+        if not order or mapping.id != order[-1]:
+            raise HTTPException(409, "In an adaptive test you can only answer the current question.")
+    question = _snapshot_for(mapping, state.get("_variant_snapshots", {}) if isinstance(state, dict) else {})
+    if question.get("question_type") == "coding" and data.answer is not None:
+        answer = data.answer
+        if not isinstance(answer, dict) or str(answer.get("language") or "") not in ((question.get("coding") or {}).get("languages") or []):
+            raise HTTPException(422, "Choose one of this question's programming languages.")
+        if len(str(answer.get("source") or "")) > MAX_SOURCE_CHARS:
+            raise HTTPException(422, f"Code must be at most {MAX_SOURCE_CHARS} characters.")
+        data.answer = {"language": str(answer["language"]), "source": str(answer.get("source") or "")}
     response = db.query(AssessmentResponse).filter_by(attempt_id=attempt.id, exam_question_id=mapping.id).first()
     if not response:
         response = AssessmentResponse(attempt_id=attempt.id, exam_question_id=mapping.id)
@@ -1159,6 +1437,108 @@ def submit_attempt(attempt_id: int, db: Session = Depends(get_db), user: User = 
     return _attempt_json(db, attempt, user, admin=user.role == "admin")
 
 
+_last_code_run: dict[int, float] = {}
+CODE_RUN_INTERVAL_SECONDS = 3.0
+
+
+def _owned_live_attempt(db: Session, attempt_id: int, user: User) -> tuple[AssessmentAttempt, AssessmentExam]:
+    attempt = _attempt_or_404(db, attempt_id)
+    if attempt.user_id != user.id or user.role != "student": raise HTTPException(404, "Assessment attempt not found.")
+    exam = _exam_or_404(db, attempt.exam_id)
+    if attempt.status != "in_progress": raise HTTPException(409, "This attempt has already been submitted.")
+    if _now() >= attempt.started_at + timedelta(minutes=exam.duration_minutes) or (exam.ends_at and _now() >= exam.ends_at):
+        _submit_attempt(db, attempt, exam)
+        raise HTTPException(409, "Time is up. Your saved answers were submitted automatically.")
+    return attempt, exam
+
+
+@router.get("/capabilities")
+def assessment_capabilities(user: User = Depends(current_user)):
+    """Whether coding questions can run here (a Judge0 server is configured) and which languages they support."""
+    _ = user
+    return code_runner_capabilities()
+
+
+@router.post("/attempts/{attempt_id}/next")
+def next_adaptive_question(attempt_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    attempt, exam = _owned_live_attempt(db, attempt_id, user)
+    if not exam.adaptive: raise HTTPException(409, "Only adaptive tests deliver questions one at a time.")
+    if not _adaptive_advance(db, attempt, exam):
+        raise HTTPException(409, "That was the last question. Submit the test to finish.")
+    db.commit(); db.refresh(attempt)
+    return _attempt_json(db, attempt, user)
+
+
+@router.post("/attempts/{attempt_id}/questions/{exam_question_id}/run-code")
+def run_sample_tests(attempt_id: int, exam_question_id: int, data: CodeRunInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Run the student's code against the question's visible sample tests only. Nothing is saved or marked."""
+    attempt, exam = _owned_live_attempt(db, attempt_id, user)
+    mapping = db.get(AssessmentExamQuestion, exam_question_id)
+    if not mapping or mapping.exam_id != exam.id: raise HTTPException(404, "Question is not part of this assessment.")
+    state = decode(attempt.result_json, {})
+    if exam.adaptive and mapping.id not in (state.get("_question_order") or []):
+        raise HTTPException(404, "Question is not part of this assessment.")
+    question = _snapshot_for(mapping, state.get("_variant_snapshots", {}) if isinstance(state, dict) else {})
+    if question.get("question_type") != "coding": raise HTTPException(422, "Only coding questions can run code.")
+    coding = question.get("coding") or {}
+    if data.language not in (coding.get("languages") or []) or data.language not in CODE_LANGUAGES:
+        raise HTTPException(422, "Choose one of this question's programming languages.")
+    now = datetime.now().timestamp()
+    if now - _last_code_run.get(attempt.id, 0) < CODE_RUN_INTERVAL_SECONDS:
+        raise HTTPException(429, "Please wait a few seconds before running your code again.")
+    _last_code_run[attempt.id] = now
+    samples = [{"input": item.get("input", ""), "expected_output": item.get("expected_output", ""), "hidden": False} for item in coding.get("sample_tests") or []]
+    if not samples: raise HTTPException(409, "This question has no sample tests to run.")
+    try:
+        return run_tests(data.language, data.source, samples, time_limit=float(coding.get("time_limit_seconds") or 2))
+    except CodeRunnerUnavailable as error:
+        raise HTTPException(503, str(error)) from None
+
+
+@router.post("/attempts/{attempt_id}/questions/{exam_question_id}/check-code")
+def recheck_code(attempt_id: int, exam_question_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Run a submitted coding answer against all its test cases again, for example after the code runner was down."""
+    attempt = _attempt_or_404(db, attempt_id)
+    exam = _exam_or_404(db, attempt.exam_id)
+    if attempt.status == "in_progress": raise HTTPException(409, "The student is still taking this test.")
+    mapping = db.get(AssessmentExamQuestion, exam_question_id)
+    if not mapping or mapping.exam_id != exam.id: raise HTTPException(404, "Question is not part of this attempt.")
+    work = _pending_coding_checks(db, attempt, exam, only=mapping.id, force=True)
+    if not work: raise HTTPException(409, "There is no submitted code to check for this question.")
+    results = _run_coding_checks(work)
+    if results[0][2] is None: raise HTTPException(503, results[0][3] or "The code could not be checked.")
+    _apply_coding_results(results)
+    db.flush()
+    _calculate_attempt(db, attempt, exam)
+    db.commit(); db.refresh(attempt)
+    return _attempt_json(db, attempt, user, admin=True)
+
+
+@router.post("/attempts/{attempt_id}/events")
+def record_monitoring_events(attempt_id: int, data: MonitoringEventsInput, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Store contextual events from a monitored test: only the event type and how long it lasted."""
+    attempt = _attempt_or_404(db, attempt_id)
+    if attempt.user_id != user.id or user.role != "student": raise HTTPException(404, "Assessment attempt not found.")
+    exam = _exam_or_404(db, attempt.exam_id)
+    mode = _monitoring_mode(exam)
+    if mode == "off": raise HTTPException(409, "This test is not monitored.")
+    # Allow a final flush shortly after submission, but never long after.
+    if attempt.status != "in_progress" and (not attempt.submitted_at or _now() > attempt.submitted_at + timedelta(seconds=120)):
+        raise HTTPException(409, "This attempt has already been submitted.")
+    allowed = MONITORING_EVENT_TYPES["browser"] | (MONITORING_EVENT_TYPES["camera"] if mode == "camera" else set())
+    stored = db.query(func.count(AssessmentAttemptEvent.id)).filter_by(attempt_id=attempt.id).scalar() or 0
+    saved = 0
+    now = _now()
+    for event in data.events:
+        if event.type not in allowed or stored + saved >= MAX_EVENTS_PER_ATTEMPT:
+            continue
+        occurred = max(attempt.started_at, now - timedelta(seconds=event.seconds_ago))
+        db.add(AssessmentAttemptEvent(attempt_id=attempt.id, event_type=event.type, duration_seconds=event.duration_seconds, occurred_at=occurred))
+        saved += 1
+    db.commit()
+    return {"saved": saved}
+
+
 @router.get("/attempts")
 def my_attempts(db: Session = Depends(get_db), user: User = Depends(current_user)):
     rows = db.query(AssessmentAttempt).filter_by(user_id=user.id).order_by(AssessmentAttempt.started_at.desc()).limit(200).all()
@@ -1172,7 +1552,7 @@ def grade_descriptive(attempt_id: int, exam_question_id: int, data: ManualGradeI
     if not mapping or mapping.exam_id != attempt.exam_id: raise HTTPException(404, "Question is not part of this attempt.")
     attempt_state = decode(attempt.result_json, {})
     snapshot = (attempt_state.get("_variant_snapshots", {}).get(str(mapping.id)) if isinstance(attempt_state, dict) else None) or decode(mapping.snapshot_json, {})
-    if snapshot.get("question_type") != "descriptive": raise HTTPException(422, "Only descriptive answers require manual grading.")
+    if snapshot.get("question_type") not in {"descriptive", "coding"}: raise HTTPException(422, "Only written and coding answers can be marked by hand.")
     if data.marks_awarded > float(snapshot.get("marks") or 0): raise HTTPException(422, "Awarded marks cannot exceed the question maximum.")
     response = db.query(AssessmentResponse).filter_by(attempt_id=attempt.id, exam_question_id=mapping.id).first()
     if not response: raise HTTPException(409, "The student did not submit an answer to this question.")
@@ -1210,7 +1590,7 @@ def exam_analytics(exam_id: int, db: Session = Depends(get_db), user: User = Dep
         selections: dict[str, int] = {}
         for response in responses:
             answer = decode(response.answer_json)
-            label = json.dumps(answer, sort_keys=True)
+            label = f"Coding · {answer.get('language')}" if isinstance(answer, dict) and "source" in answer else json.dumps(answer, sort_keys=True)
             selections[label] = selections.get(label, 0) + 1
         question_stats.append({
             "position": mapping.position, "prompt": snapshot.get("prompt"),

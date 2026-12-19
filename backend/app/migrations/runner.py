@@ -103,6 +103,13 @@ def _v7_hiring_pipeline(conn: Connection) -> None:
     _create_selected_tables(conn, {'hr_interviews', 'notifications'})
 
 
+
+def _v8_assessment_coding_adaptive_monitoring(conn: Connection) -> None:
+    _add_table_columns(conn, 'assessment_questions', [('coding_json', "TEXT DEFAULT '{}'")])
+    _add_table_columns(conn, 'assessment_responses', [('evaluation_json', "TEXT DEFAULT '{}'")])
+    _create_selected_tables(conn, {'assessment_attempt_events'})
+
+
 MIGRATIONS = (
     Migration(1, 'core_tables', _v1_core_tables),
     Migration(2, 'profile_fields_and_indexes', _v2_profile_fields_and_indexes),
@@ -111,6 +118,7 @@ MIGRATIONS = (
     Migration(5, 'interview_tables', _v5_interview_tables),
     Migration(6, 'auth_abuse_and_session_revocation', _v6_auth_abuse_and_session_revocation),
     Migration(7, 'hiring_pipeline', _v7_hiring_pipeline),
+    Migration(8, 'assessment_coding_adaptive_monitoring', _v8_assessment_coding_adaptive_monitoring),
 )
 LATEST_VERSION = MIGRATIONS[-1].version
 
