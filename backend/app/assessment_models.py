@@ -44,6 +44,8 @@ class AssessmentQuestion(Base):
     explanation: Mapped[str] = mapped_column(Text, default="")
     concept: Mapped[str] = mapped_column(Text, default="")
     rubric_json: Mapped[str] = mapped_column(Text, default="[]")
+    # Coding questions only: languages, starter code and time limit. Test cases live in correct_answer_json.
+    coding_json: Mapped[str] = mapped_column(Text, default="{}")
     marks: Mapped[float] = mapped_column(Float, default=1)
     negative_marks: Mapped[float] = mapped_column(Float, default=0)
     tolerance: Mapped[float] = mapped_column(Float, default=0)
@@ -137,4 +139,23 @@ class AssessmentResponse(Base):
     is_correct: Mapped[bool] = mapped_column(Boolean, nullable=True)
     marks_awarded: Mapped[float] = mapped_column(Float, default=0)
     grader_feedback: Mapped[str] = mapped_column(Text, default="")
+    # Coding questions only: the per-test-case results of the last code check.
+    evaluation_json: Mapped[str] = mapped_column(Text, default="{}")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AssessmentAttemptEvent(Base):
+    """A contextual event recorded during a monitored test, for human review only.
+
+    Only the event type and how long a condition lasted are stored; no video, audio or images.
+    Events never change a score or end an attempt.
+    """
+
+    __tablename__ = "assessment_attempt_events"
+    __table_args__ = (Index("ix_assessment_attempt_events_attempt_time", "attempt_id", "occurred_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("assessment_attempts.id", ondelete="CASCADE"), index=True)
+    event_type: Mapped[str] = mapped_column(String(40))
+    duration_seconds: Mapped[int] = mapped_column(Integer, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

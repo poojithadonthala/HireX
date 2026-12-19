@@ -69,6 +69,19 @@ class DatabaseMigrationTests(unittest.TestCase):
             row = conn.execute(text('SELECT status,current_stage,decision,phone FROM applications WHERE id=11')).one()
         self.assertEqual(tuple(row), ('Qualified', 'Aptitude Assessment', None, None))
 
+    def test_assessment_upgrade_migration_keeps_existing_questions(self):
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')
+            conn.exec_driver_sql('CREATE TABLE assessment_questions (id INTEGER PRIMARY KEY, prompt TEXT, category VARCHAR(80), subject_id INTEGER, topic_id INTEGER, difficulty VARCHAR(16), question_type VARCHAR(24), options_json TEXT, correct_answer_json TEXT, explanation TEXT, concept TEXT, rubric_json TEXT, marks FLOAT, negative_marks FLOAT, tolerance FLOAT, source VARCHAR(20), fingerprint VARCHAR(64), version INTEGER, active BOOLEAN, created_by INTEGER, created_at DATETIME, updated_at DATETIME)')
+            conn.exec_driver_sql("INSERT INTO assessment_questions (id,prompt,difficulty,question_type,options_json,correct_answer_json,marks,fingerprint,active) VALUES (4,'Synthetic legacy question','easy','single_choice','[]','\"A\"',1,'fp',1)")
+        self.assertEqual(run_migrations(self.engine), LATEST_VERSION)
+        self.assertIn('coding_json', {column['name'] for column in inspect(self.engine).get_columns('assessment_questions')})
+        self.assertIn('evaluation_json', {column['name'] for column in inspect(self.engine).get_columns('assessment_responses')})
+        self.assertIn('assessment_attempt_events', set(inspect(self.engine).get_table_names()))
+        with self.engine.connect() as conn:
+            row = conn.execute(text('SELECT prompt,question_type,coding_json FROM assessment_questions WHERE id=4')).one()
+        self.assertEqual(tuple(row), ('Synthetic legacy question', 'single_choice', '{}'))
+
     def test_failed_unique_index_migration_does_not_record_partial_version_and_can_retry(self):
         with self.engine.begin() as conn:
             conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')
