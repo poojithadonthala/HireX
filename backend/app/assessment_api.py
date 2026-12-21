@@ -176,6 +176,11 @@ def _now() -> datetime:
     return datetime.utcnow()
 
 
+def _utc_iso(value: datetime | None) -> str | None:
+    """Stored times are naive UTC; mark them so browsers do not read them as local time."""
+    return value.isoformat() + "Z" if value else None
+
+
 def _date(value: str | None) -> datetime | None:
     if not value:
         return None
@@ -229,6 +234,18 @@ def _check_adaptive_pool(db: Session, exam: AssessmentExam) -> None:
         raise HTTPException(422, "The adaptive question count cannot be larger than the number of questions in the pool.")
 
 
+def _check_passing_marks(db: Session, exam: AssessmentExam) -> None:
+    """A draft with questions cannot need more marks to pass than its questions are worth."""
+    if exam.adaptive:
+        return
+    mappings = _exam_questions(db, exam.id)
+    if not mappings:
+        return
+    total = round(sum(float(decode(row.snapshot_json, {}).get("marks") or 0) for row in mappings), 2)
+    if float(exam.passing_marks or 0) > total:
+        raise HTTPException(422, f"Passing marks cannot be more than the total marks ({total:g}).")
+
+
 def _monitoring_mode(exam: AssessmentExam) -> str:
     mode = _exam_options(exam).get("monitoring") or "off"
     return mode if mode in MONITORING_MODES and not exam.is_practice else "off"
@@ -266,7 +283,7 @@ def _exam_json(db: Session, exam: AssessmentExam, *, include_questions: bool = F
         "question_count": len(mappings),
         "question_delivery": "variants" if any(len(decode(row.snapshot_json, {}).get("variant_snapshots", [])) > 1 for row in mappings) else "same",
         "max_marks": round(sum(float(decode(row.snapshot_json, {}).get("marks", 0)) for row in mappings), 2),
-        "created_at": exam.created_at.isoformat(),
+        "created_at": _utc_iso(exam.created_at),
         "questions": [decode(row.snapshot_json, {}) for row in mappings] if include_questions else None,
     }
     return result
@@ -308,8 +325,8 @@ def _question_bank_payload(question: AssessmentQuestion) -> dict[str, Any]:
         "id": question.id,
         "source": question.source,
         "active": question.active,
-        "created_at": question.created_at.isoformat(),
-        "updated_at": question.updated_at.isoformat(),
+        "created_at": _utc_iso(question.created_at),
+        "updated_at": _utc_iso(question.updated_at),
     }
 
 
@@ -514,6 +531,7 @@ def _new_exam(data: ExamInput, owner: User, db: Session, *, is_practice: bool = 
     _replace_exam_questions(db, exam, data.question_ids, data.sections, data.variant_groups)
     db.flush()
     _check_adaptive_pool(db, exam)
+    _check_passing_marks(db, exam)
     if not is_practice:
         _assignments_for_exam(db, exam, owner.id)
     db.commit()
@@ -720,8 +738,8 @@ def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin:
         "description": exam.description,
         "assessment_type": exam.assessment_type,
         "status": attempt.status,
-        "started_at": attempt.started_at.isoformat(),
-        "submitted_at": attempt.submitted_at.isoformat() if attempt.submitted_at else None,
+        "started_at": _utc_iso(attempt.started_at),
+        "submitted_at": _utc_iso(attempt.submitted_at),
         "expires_at": (attempt.started_at + timedelta(minutes=exam.duration_minutes)).replace(tzinfo=timezone.utc).isoformat(),
         "duration_minutes": exam.duration_minutes,
         "score": attempt.score,
@@ -936,8 +954,8 @@ def _attempt_summary(db: Session, attempt: AssessmentAttempt, *, admin: bool = F
         "title": exam.title,
         "assessment_type": exam.assessment_type,
         "status": attempt.status,
-        "started_at": attempt.started_at.isoformat(),
-        "submitted_at": attempt.submitted_at.isoformat() if attempt.submitted_at else None,
+        "started_at": _utc_iso(attempt.started_at),
+        "submitted_at": _utc_iso(attempt.submitted_at),
         "score": attempt.score,
         "max_marks": attempt.max_marks,
         "percentage": attempt.percentage,
@@ -1184,6 +1202,7 @@ def update_exam(exam_id: int, data: ExamInput, db: Session = Depends(get_db), us
     _replace_exam_questions(db, exam, data.question_ids, data.sections, data.variant_groups)
     db.flush()
     _check_adaptive_pool(db, exam)
+    _check_passing_marks(db, exam)
     _assignments_for_exam(db, exam, user.id)
     db.commit(); db.refresh(exam)
     return _exam_json(db, exam, include_questions=True)

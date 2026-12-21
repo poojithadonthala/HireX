@@ -179,10 +179,13 @@ def schedule(data: ScheduleInput, db: Session = Depends(get_db), user: User = De
         raise HTTPException(404, "Application not found.")
     if application.decision in CLOSED_DECISIONS:
         raise HTTPException(409, "This application is closed, so no interview can be scheduled.")
-    context = _context(db, application)
     scheduled = data.scheduled_at
     if scheduled.tzinfo:
         scheduled = scheduled.astimezone(timezone.utc).replace(tzinfo=None)
+    # One minute of slack covers a start time picked "now" in a minute-precision field.
+    if scheduled < datetime.utcnow() - timedelta(minutes=1):
+        raise HTTPException(422, "Choose a start time that is not in the past.")
+    context = _context(db, application)
     window_start = scheduled - timedelta(minutes=15)
     window_end = scheduled + timedelta(minutes=data.duration_minutes + data.grace_minutes + 15)
     for existing in db.query(InterviewSession).filter(InterviewSession.candidate_id == application.student_id,

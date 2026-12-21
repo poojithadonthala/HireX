@@ -27,7 +27,7 @@ def notify_many(db: Session, user_ids, title: str, body: str, link: str = "") ->
 
 def _json(row: Notification) -> dict:
     return {"id": row.id, "title": row.title, "body": row.body, "link": row.link or None,
-            "read": row.read_at is not None, "created_at": row.created_at.isoformat()}
+            "read": row.read_at is not None, "created_at": row.created_at.isoformat() + "Z"}
 
 
 @router.get("")
