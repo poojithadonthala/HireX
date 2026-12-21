@@ -76,7 +76,7 @@ export function CandidateRanking({ token, apiBase, onUnauthorized, jobs, onOpenC
   return <div className="hx-ranking">
     <div className="page-title"><div>
       <p className="eyebrow">CANDIDATE RANKING</p>
-      <h1>Rank candidates</h1>
+      <h1>Candidate ranking</h1>
       <p className="muted">Combine stored ATS, test and AI interview results with weights you choose, then open a candidate to review the evidence.</p>
     </div></div>
 
