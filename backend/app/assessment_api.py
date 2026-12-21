@@ -1025,7 +1025,7 @@ def list_questions(
     if topic_id: query = query.filter_by(topic_id=topic_id)
     if category: query = query.filter(func.lower(AssessmentQuestion.category) == category.lower())
     if difficulty: query = query.filter_by(difficulty=difficulty.lower())
-    if search: query = query.filter(AssessmentQuestion.prompt.ilike(f"%{search.strip()}%"))
+    if search: query = query.filter(func.lower(AssessmentQuestion.prompt).contains(search.strip().lower(), autoescape=True))
     return [_question_bank_payload(row) for row in query.order_by(AssessmentQuestion.updated_at.desc()).limit(500).all()]
 
 

@@ -38,6 +38,12 @@ class ScheduleInput(BaseModel):
     grace_minutes: int = Field(default=3, ge=0, le=10)
 
 
+class RescheduleInput(BaseModel):
+    scheduled_at: datetime
+    duration_minutes: int = Field(default=30, ge=10, le=120)
+    grace_minutes: int = Field(default=3, ge=0, le=10)
+
+
 class StartInput(BaseModel):
     video_consent: bool
 
@@ -165,11 +171,38 @@ def _json(session: InterviewSession, db: Session, *, detail: bool = False, admin
 
 @router.get("/options")
 def options(db: Session = Depends(get_db), user: User = Depends(require_admin)):
-    rows = db.query(Application).join(User, Application.student_id == User.id).join(Job, Application.job_id == Job.id).order_by(Application.created_at.desc()).all()
+    rows = (db.query(Application).join(User, Application.student_id == User.id).join(Job, Application.job_id == Job.id)
+            .filter(or_(Application.decision.is_(None), Application.decision.notin_(CLOSED_DECISIONS)))
+            .order_by(Application.created_at.desc()).all())
     return [{"application_id": row.id, "candidate_id": row.student_id, "candidate_name": row.student.name,
              "candidate_email": row.student.email, "job_title": row.job.title,
              "has_resume": bool(db.query(Resume.id).filter_by(application_id=row.id).first())}
             for row in rows]
+
+
+def _start_time(value: datetime) -> datetime:
+    """Naive UTC start time; refuses a time in the past (one minute of slack for a minute-precision field)."""
+    scheduled = value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+    if scheduled < datetime.utcnow() - timedelta(minutes=1):
+        raise HTTPException(422, "Choose a start time that is not in the past.")
+    return scheduled
+
+
+def _check_free(db: Session, candidate_id: int, scheduled: datetime, duration: int, grace: int, skip_id: str | None = None) -> None:
+    window_start = scheduled - timedelta(minutes=15)
+    window_end = scheduled + timedelta(minutes=duration + grace + 15)
+    query = db.query(InterviewSession).filter(InterviewSession.candidate_id == candidate_id,
+                                              InterviewSession.status.in_(["scheduled", "in_progress"]))
+    if skip_id:
+        query = query.filter(InterviewSession.id != skip_id)
+    for existing in query.all():
+        existing_end = existing.scheduled_at + timedelta(minutes=existing.duration_minutes + existing.grace_minutes + 15)
+        if window_start < existing_end and existing.scheduled_at - timedelta(minutes=15) < window_end:
+            raise HTTPException(409, "This candidate already has an interview scheduled during that time window.")
+
+
+def _kind(row) -> str:
+    return "HR" if row.interview_type == "hr" else "technical"
 
 
 @router.post("")
@@ -179,20 +212,9 @@ def schedule(data: ScheduleInput, db: Session = Depends(get_db), user: User = De
         raise HTTPException(404, "Application not found.")
     if application.decision in CLOSED_DECISIONS:
         raise HTTPException(409, "This application is closed, so no interview can be scheduled.")
-    scheduled = data.scheduled_at
-    if scheduled.tzinfo:
-        scheduled = scheduled.astimezone(timezone.utc).replace(tzinfo=None)
-    # One minute of slack covers a start time picked "now" in a minute-precision field.
-    if scheduled < datetime.utcnow() - timedelta(minutes=1):
-        raise HTTPException(422, "Choose a start time that is not in the past.")
+    scheduled = _start_time(data.scheduled_at)
     context = _context(db, application)
-    window_start = scheduled - timedelta(minutes=15)
-    window_end = scheduled + timedelta(minutes=data.duration_minutes + data.grace_minutes + 15)
-    for existing in db.query(InterviewSession).filter(InterviewSession.candidate_id == application.student_id,
-                                                       InterviewSession.status.in_(["scheduled", "in_progress"])).all():
-        existing_end = existing.scheduled_at + timedelta(minutes=existing.duration_minutes + existing.grace_minutes + 15)
-        if window_start < existing_end and existing.scheduled_at - timedelta(minutes=15) < window_end:
-            raise HTTPException(409, "This candidate already has an interview scheduled during that time window.")
+    _check_free(db, application.student_id, scheduled, data.duration_minutes, data.grace_minutes)
     row = InterviewSession(application_id=application.id, candidate_id=application.student_id,
                            created_by=user.id, interview_type=data.interview_type, scheduled_at=scheduled,
                            duration_minutes=data.duration_minutes, grace_minutes=data.grace_minutes,
@@ -202,6 +224,46 @@ def schedule(data: ScheduleInput, db: Session = Depends(get_db), user: User = De
     notify(db, application.student_id, "AI interview scheduled",
            f"Your {'HR' if data.interview_type == 'hr' else 'technical'} AI interview for {job.title if job else 'your application'} "
            "is scheduled. Open AI Interviews to see the time and joining window.", "interviews")
+    db.commit()
+    db.refresh(row)
+    return _json(row, db)
+
+
+@router.post("/{session_id}/cancel")
+def cancel(session_id: str, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Cancel an interview that has not started (including one whose join window was missed)."""
+    row = _session(db, session_id, user, admin_only=True)
+    if row.status != "scheduled":
+        raise HTTPException(409, "Only an interview that has not started can be cancelled.")
+    row.status = "cancelled"
+    application = db.get(Application, row.application_id)
+    job = db.get(Job, application.job_id) if application else None
+    notify(db, row.candidate_id, "AI interview cancelled",
+           f"Your {_kind(row)} AI interview for {job.title if job else 'your application'} has been cancelled. "
+           "The recruiter will let you know if a new time is set.", "interviews")
+    db.commit()
+    db.refresh(row)
+    return _json(row, db)
+
+
+@router.put("/{session_id}/schedule")
+def reschedule(session_id: str, data: RescheduleInput, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Move an interview that has not started to a new time."""
+    row = _session(db, session_id, user, admin_only=True)
+    if row.status != "scheduled":
+        raise HTTPException(409, "Only an interview that has not started can be rescheduled.")
+    application = db.get(Application, row.application_id)
+    if application and application.decision in CLOSED_DECISIONS:
+        raise HTTPException(409, "This application is closed, so the interview cannot be rescheduled.")
+    scheduled = _start_time(data.scheduled_at)
+    _check_free(db, row.candidate_id, scheduled, data.duration_minutes, data.grace_minutes, skip_id=row.id)
+    row.scheduled_at = scheduled
+    row.duration_minutes = data.duration_minutes
+    row.grace_minutes = data.grace_minutes
+    job = db.get(Job, application.job_id) if application else None
+    notify(db, row.candidate_id, "AI interview rescheduled",
+           f"Your {_kind(row)} AI interview for {job.title if job else 'your application'} has a new time. "
+           "Open AI Interviews to see the time and joining window.", "interviews")
     db.commit()
     db.refresh(row)
     return _json(row, db)

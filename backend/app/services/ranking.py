@@ -63,13 +63,18 @@ def combine(components: dict[str, float | None], weights: dict[str, int]) -> dic
             "coverage": len(present), "weighted": len(weighted)}
 
 
-def rank(rows: list[dict[str, Any]], *, complete_only: bool = False) -> list[dict[str, Any]]:
-    """Sort by score (candidates without one last), then by how many weighted scores they have, then by name.
+def _share(row: dict[str, Any]) -> float:
+    return row["coverage"] / row["weighted"] if row.get("weighted") else 0.0
 
-    Equal scores share a rank (1, 2, 2, 4).
+
+def rank(rows: list[dict[str, Any]], *, complete_only: bool = False) -> list[dict[str, Any]]:
+    """Sort by how many of the weighted scores a candidate has, then by score, then by name; unscored candidates last.
+
+    A score built from more results comes first, so one high result cannot outrank a fuller record
+    (80 from 1 of 4 results ranks below 73 from 3 of 4). Equal scores with equal coverage share a rank (1, 2, 2, 4).
     """
     kept = [row for row in rows if not complete_only or (row["weighted"] and row["coverage"] == row["weighted"])]
-    kept.sort(key=lambda row: (row["score"] is None, -(row["score"] or 0), -row["coverage"], str(row.get("name", "")).casefold(), row.get("student_id", 0)))
+    kept.sort(key=lambda row: (row["score"] is None, -_share(row), -(row["score"] or 0), str(row.get("name", "")).casefold(), row.get("student_id", 0)))
     previous: tuple[float | None, int] | None = None
     for position, row in enumerate(kept, start=1):
         key = (row["score"], row["coverage"])

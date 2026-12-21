@@ -1003,3 +1003,72 @@ html, body { width: 100%; max-width: 100%; overflow-x: hidden; }
   .auth-card:has(.student-signup-fields) { padding: 18px !important; }
   .auth-form .form-row, .auth-form .form-row-3 { grid-template-columns: minmax(0, 1fr) !important; }
 }
+
+/* Resend / change-email actions under one-time-code forms */
+.auth-code-actions, .password-card-actions { display: flex !important; align-items: center; justify-content: space-between !important; gap: 12px; flex-wrap: wrap; margin-top: 6px !important; }
+.auth-code-actions .text-button, .password-card-actions .text-button { margin: 0; }
+.text-button:disabled { opacity: .55; cursor: not-allowed; }
+
+/* Job roles: open / closed */
+.job-view-tabs { margin: 0 0 16px; }
+.badge.gray { background: #f1f5f9; color: #475569; }
+.job-card.is-closed { opacity: .82; }
+.job-close-confirm { margin: 0 24px 12px; padding: 14px 16px; border: 1px solid var(--nx-tint-bad-edge, #fecaca); border-radius: 12px; background: var(--nx-tint-bad, #fef2f2); }
+.job-close-confirm p { margin: 0 0 10px; color: var(--nx-ink, inherit); }
+
+/* Candidate detail: assessment and interview records */
+.candidate-records { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; margin-top: 10px; }
+.candidate-records h3 { margin: 0 0 8px; font-size: 15px; }
+.candidate-record-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.candidate-record-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--nx-line, #e5e7eb); }
+.candidate-record-list li:last-child { border-bottom: 0; }
+.candidate-record-list li > div { min-width: 0; display: grid; gap: 2px; }
+.candidate-record-list li b { overflow-wrap: anywhere; }
+.candidate-record-list small { color: var(--nx-muted, #64748b); }
+.candidate-record-list .record-pass { color: var(--nx-green, #047857); }
+.candidate-record-list .record-fail { color: var(--nx-red, #b91c1c); }
+
+/* AI interviews: inline reschedule / cancel */
+.interview-session-card { flex-wrap: wrap; }
+.interview-inline-form { flex: 1 1 100%; display: grid; gap: 10px; margin-top: 10px; padding: 12px 14px; border: 1px solid var(--nx-line-strong, #dbe3ea); border-radius: 12px; }
+.interview-inline-form.is-danger { border-color: var(--nx-tint-bad-edge, #fecaca); background: var(--nx-tint-bad, #fef2f2); }
+.interview-inline-form p { margin: 0; }
+.interview-inline-form .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+
+/* Dashboard: "Needs attention" rows open the page that resolves them */
+button.attention-row { width: 100%; align-items: center; background: none; border: 0; border-top: 1px solid var(--nx-line, #e8edf4); border-radius: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.attention-row span { flex: 1; }
+button.attention-row:hover span, button.attention-row:focus-visible span { text-decoration: underline; }
+
+/* Shared: text for screen readers only */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* Candidate applications: status filter, narrower table */
+.table-tools .table-filter { margin-left: auto; margin-right: 14px; }
+.table-tools .table-filter select { min-height: 36px; padding: 0 30px 0 10px; border-radius: 9px; }
+table.applications-table { min-width: 860px; }
+.cell-stack { display: grid; gap: 2px; }
+.cell-stack small { color: var(--nx-muted, #64748b); }
+@media (max-width: 720px) { .table-tools { height: auto !important; flex-wrap: wrap; gap: 8px; padding: 10px 12px !important; } .table-tools .table-filter { margin: 0; } }
+
+/* Exam builder: why "Save draft" is disabled */
+.assessment-hint { align-self: center; color: var(--nx-muted, #64748b); }
+
+/* Phones (480px and below): no permanent icon rail. The menu button opens the full navigation as a drawer. */
+@media (max-width: 480px) {
+  .app aside.sidebar:not(.show) { transform: translateX(-110%) !important; box-shadow: none !important; }
+  .app aside.sidebar { transition: transform .2s ease; z-index: 60; }
+  .app aside.sidebar.show { width: min(290px, 86vw) !important; max-width: 86vw; padding: 16px 12px 12px; transform: none !important; box-shadow: 12px 0 40px rgb(0 0 0 / 35%) !important; }
+  .app aside.sidebar.show .sidebar-group-label { display: block !important; }
+  .app aside.sidebar.show .nav-label { display: block !important; }
+  .app aside.sidebar.show .nav-item { justify-content: flex-start !important; width: 100% !important; margin-inline: 0 !important; padding-inline: 10px !important; }
+  .app aside.sidebar.show .brand { justify-content: flex-start !important; }
+  .app aside.sidebar.show .brand > *, .app aside.sidebar.show .workspace-label, .app aside.sidebar.show .user-mini > div { display: revert !important; }
+  .app aside.sidebar.show .close-mobile { display: inline-flex !important; }
+  .app aside.sidebar .sidebar-toggle, .app aside.sidebar .sidebar-resizer { display: none !important; }
+  .app .main { width: 100% !important; margin-left: 0 !important; }
+  .app .mobile-menu { display: inline-flex !important; align-items: center; min-width: 40px; min-height: 40px; }
+  /* Assessment tabs scroll sideways instead of being cut off */
+  .assessment-tabs { width: 100%; max-width: 100%; flex-wrap: nowrap !important; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .assessment-tabs button { flex: 0 0 auto; white-space: nowrap; }
+}

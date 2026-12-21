@@ -17,7 +17,7 @@
 | Method and route | Access | Request | Success response / behavior |
 |---|---|---|---|
 | `GET /api/health` | Public | None | `{"status":"ok"}` |
-| `POST /api/auth/register` | Public | JSON `Registration`: name (2–120), `EmailStr`, password (8–128), department and register_number required; optional profile fields | Creates a pending Student and emails a six-digit verification code; returns generic message/email/verification_required, no session. Requires SMTP config; duplicate 409; validation 422 |
+| `POST /api/auth/register` | Public | JSON `Registration`: name (2–120), `EmailStr`, password (8–128, at least one letter and one number), department and register_number required; optional profile fields (date_of_birth: in the past, age 16–100; academic_year `YYYY-YYYY`, end after start, at most 6 years, start ≥ 1950, end ≤ current year + 10; additional_email must differ from the login email) | Creates a pending Student and emails a six-digit verification code; returns generic message/email/verification_required, no session. Requires SMTP config; duplicate 409; validation 422 |
 | `POST /api/auth/login` | Public | JSON `{email: EmailStr, password: string}` | token and user only for verified account; invalid credentials 401; valid unverified account 403 |
 | `POST /api/auth/verify-email` | Public | `{email,otp: six digits}` | Verifies once and returns HireX session; invalid/expired/exhausted code 400. Ten-minute expiry, five-attempt cap |
 | `POST /api/auth/verify-email/resend` | Public | `{email: EmailStr}` | Generic message; 60-second per-email cooldown; SMTP config required |
@@ -26,28 +26,29 @@
 | `POST /api/auth/google/exchange` | Public | `{code: one-time handoff}` | Consumes handoff once and returns HireX session; invalid/expired code 400 |
 | `GET /api/auth/me` | Signed-in | None | Private profile JSON |
 | `GET /api/profile` | Signed-in | None | Private profile JSON |
-| `PUT /api/profile` | Signed-in | JSON `ProfileInput` (name required; profile fields optional) | Updated private profile; student dept/register required; duplicate register 409 |
-| `POST /api/profile/password` | Signed-in | `{current_password,new_password,confirm_password}`; new password 8–128 | `{message}`; wrong current password 400, mismatch/reuse 422 |
+| `PUT /api/profile` | Signed-in | JSON `ProfileInput` (name required; profile fields optional; same date_of_birth, academic_year and additional_email rules as registration) | Updated private profile; student dept/register required; duplicate register 409; rule failures 422. Another account's address is accepted as additional_email so the response never reveals which emails are registered |
+| `POST /api/profile/password` | Signed-in | `{current_password,new_password,confirm_password}`; new password 8–128 with at least one letter and one number | `{message}`; wrong current password 400, mismatch/reuse 422 |
 | `POST /api/auth/password-reset/request` | Public | `{email: EmailStr}` | Generic `{message}`. 503 if SMTP not configured or delivery fails. Ten-minute code; 60s resend cooldown |
-| `POST /api/auth/password-reset/confirm` | Public | `{email,otp: six digits,new_password: 8–128,confirm_password}` | `{message}`; invalid/expired/attempted code 400; mismatch 422 |
+| `POST /api/auth/password-reset/confirm` | Public | `{email,otp: six digits,new_password: 8–128 with at least one letter and one number,confirm_password}` | `{message}`; invalid/expired/attempted code 400; mismatch 422 |
 | `POST /api/profile/photo` | Signed-in | Multipart `file`; JPG/JPEG/PNG, max 3 MB | Updated profile JSON; bad type/signature 400, too large 413 |
 | `GET /api/profile/photo` | Signed-in owner | None | Current user's image bytes; 404 absent or invalid stored path |
 | `DELETE /api/profile/photo` | Signed-in | None | Updated profile JSON with no photo |
-| `GET /api/jobs` | Signed-in | None | Active job JSON list |
+| `GET /api/jobs` | Signed-in | Optional query `include_closed` (default `false`) | Active job JSON list; for admins `include_closed=true` also returns closed (inactive) roles, students always get active roles only |
 | `POST /api/jobs` | Admin | JSON `JobInput`: title, description, minimum_score 0–100, required_skills list, optional_skills list default `[]`, active default `true` | Created job JSON; 400 empty description/required skills |
 | `GET /api/jobs/{jid}` | Signed-in | Path integer | Job JSON; inactive job hidden from non-admin; 404 missing/hidden |
 | `PUT /api/jobs/{jid}` | Admin | Same `JobInput` | Updated job JSON; 404 missing; 422 invalid/empty required values |
-| `DELETE /api/jobs/{jid}` | Admin | Path integer | `{"ok":true}`; deactivates, does not physically delete |
+| `DELETE /api/jobs/{jid}` | Admin | Path integer | `{"ok":true}`; closes the role (sets `active=false`), does not physically delete. Reopen with `PUT` and `active: true` (409 when an open role already has the title) |
 | `POST /api/applications?job_id=…` | Signed-in student | Query `job_id` integer; no JSON body | `{id,message}`; 403 non-student, 404 inactive/missing job, 409 duplicate application |
 | `GET /api/applications/my` | Signed-in | None | Application JSON list; admins receive all applications, students own only |
 | `GET /api/applications/{aid}` | Signed-in owner/admin | Path integer | Application JSON; 404 missing, 403 another student's record |
 | `POST /api/resumes/upload` | Signed-in owner (admin can upload as admin) | Multipart `application_id`, `file`; PDF/DOCX up to 8 MB | `{filename,characters,status}`; 400 unsupported/unreadable, 413 too large |
 | `POST /api/ats/analyze/{aid}` | Signed-in owner/admin | Path application ID | `{application_id,score,...analysis detail}`; 400 no resume; result saved/upserted |
 | `GET /api/ats/{aid}` | Signed-in owner/admin | Path application ID | Stored analysis; 404 not yet available |
-| `GET /api/admin/candidates` | Admin | Query filters: department, register_number, search, job_id, status, min_score/max_score (0–100), date_from/date_to, limit (1–100 default 25), offset (default 0) | `{items,total,limit,offset}` paginated student directory |
+| `GET /api/admin/candidates` | Admin | Query filters (text filters match `%` and `_` literally): department, register_number, search, job_id, status, min_score/max_score (0–100), date_from/date_to, limit (1–100 default 25), offset (default 0) | `{items,total,limit,offset}` paginated student directory |
 | `GET /api/admin/candidates/{student_id}` | Admin | Path integer | `{profile,applications}`; analysis attached where stored; 404 not student |
 | `GET /api/admin/candidates/{student_id}/photo` | Admin | Path integer | Candidate image bytes; 404 absent/invalid |
 | `GET /api/admin/analytics` | Admin | Same ATS filters as candidate view, except no pagination | ATS scores, qualification/distribution, department and job aggregates from stored ATS results |
+| `GET /api/admin/ranking` | Admin | Optional `job_id`, `department`, `batch` and weight query values (each 0–100) | `{rows,…}`; students with results in more of the weighted areas rank first, then by score. Each row has `decision` (`hired`, `shortlisted`, `rejected` or `null`) from the student's applications (for the selected job when one is given) |
 | `GET /api/reports/{aid}/docx` | Signed-in owner/admin | Path application ID | DOCX stream; 403 unauthorized owner, 404 no result, 501 missing dependency |
 | `GET /api/reports/{aid}/pdf` | Signed-in owner/admin | Path application ID | PDF stream; same ownership; 501 missing dependency |
 
@@ -114,14 +115,17 @@ Assessment handlers commonly use 400 for invalid workflow requests, 403 for unau
 - `AnswerInput`: question_id and answer (1–12000 characters).
 - `EventsInput`: list of event strings, max 50 per request; only `page_hidden`, `page_visible`, `camera_ended` are stored.
 - `ReviewInput`: notes default empty, max 5000.
+- `RescheduleInput`: scheduled_at datetime (not in the past); duration 10–120 (default 30); grace_minutes 0–10 (default 3).
 
 ### Route inventory
 
 | Method and route | Access | Purpose and response |
 |---|---|---|
 | `GET /status` | Signed-in | Provider availability/model and browser speech capability description |
-| `GET /options` | Admin | Application candidates and whether each has a resume |
-| `POST /` | Admin | Schedule session for application; 404 missing app, 422 missing resume/role, 409 overlapping session |
+| `GET /options` | Admin | Application candidates and whether each has a resume; applications that are hired or not selected are left out |
+| `POST /` | Admin | Schedule session for application; 404 missing app, 422 missing resume/role or start time in the past, 409 overlapping session |
+| `POST /{session_id}/cancel` | Admin | Cancel a session that has not started (status `scheduled`, including missed ones): status becomes `cancelled` and the student is notified; 404 missing, 409 any other status |
+| `PUT /{session_id}/schedule` | Admin | `RescheduleInput`; move a session that has not started to a new time, length and grace; the student is notified. 404 missing, 409 not `scheduled`, closed application or overlapping session, 422 start in the past |
 | `GET /` | Signed-in | Admin list all sessions; students list their own, max 250 |
 | `GET /analytics` | Admin | Aggregate session/answer score, review, type, department and competency values (latest 1000 sessions) |
 | `GET /{session_id}` | Signed-in owner/admin | Session summary; full detail for admin and completed student session |

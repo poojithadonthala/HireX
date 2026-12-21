@@ -36,7 +36,7 @@ Older module rules still contain hard-coded colors and later overrides, so actua
 
 ## Pages and workflows
 
-The UI uses `page` state in `App.jsx`; no router library is declared or used.
+The UI uses `page` state in `App.jsx`; no router library is declared or used. `src/routes.js` maps each page to a hash address (for example `#/job-roles`, `#/students/12`) so browser Back/Forward, refresh and bookmarks work; an address a role cannot open is ignored.
 
 | Page / role | Purpose, components and main actions | API dependencies and states | Responsive/UX notes and status |
 |---|---|---|---|

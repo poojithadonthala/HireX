@@ -4,6 +4,21 @@ export function buildApiUrl(base, path) {
   return `${normalizedBase}${normalizedPath}`
 }
 
+export const SERVER_UNREACHABLE = 'HireX cannot reach its server right now. Check your internet connection, then try again in a moment.'
+
+// One app-wide "server unreachable" banner (see App.jsx) replaces the same message repeated in every section.
+let serverReachable = true
+function reportConnection(reachable) {
+  if (reachable === serverReachable) return
+  serverReachable = reachable
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('hirex:connection', { detail: { reachable } }))
+  }
+}
+
+/** The message a section should show for an error: '' for "server unreachable", which the app-wide banner covers. */
+export const shownError = message => (message === SERVER_UNREACHABLE ? '' : message)
+
 export async function apiFetch({ base = '', path, token, options = {}, onUnauthorized, fetchImpl = globalThis.fetch }) {
   const headers = { ...(options.headers || {}) }
   const hasFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
@@ -16,18 +31,48 @@ export async function apiFetch({ base = '', path, token, options = {}, onUnautho
   try {
     response = await fetchImpl(buildApiUrl(base, path), { ...options, headers })
   } catch {
-    throw new Error('Could not reach the HireX API. Check that the backend is running and VITE_API_URL points to it.')
+    // Setup advice for developers stays in the console; people using HireX get a plain message.
+    console.warn(`HireX API unreachable at ${buildApiUrl(base, path)}. Check that the backend is running and VITE_API_URL points to it.`)
+    reportConnection(false)
+    const error = new Error(SERVER_UNREACHABLE)
+    error.unreachable = true
+    throw error
   }
+  reportConnection(true)
 
   if (response.status === 401 && token) onUnauthorized?.()
   return response
 }
 
-export function filterApplications(applications, query) {
+export const APPLICATION_STATUS_FILTERS = [
+  ['', 'All statuses'],
+  ['awaiting', 'Awaiting screening'],
+  ['qualified', 'Qualified'],
+  ['not_qualified', 'Not qualified'],
+  ['stale', 'Reanalysis required'],
+  ['shortlisted', 'Shortlisted'],
+  ['hired', 'Hired'],
+  ['rejected', 'Not selected'],
+]
+
+export function applicationMatchesStatus(application, status) {
+  const stale = isAnalysisStale(application)
+  switch (status || '') {
+    case '': return true
+    case 'awaiting': return !stale && (application.score === null || application.score === undefined)
+    case 'qualified': return !stale && application.qualification_status === 'QUALIFIED'
+    case 'not_qualified': return !stale && application.qualification_status === 'NOT QUALIFIED'
+    case 'stale': return stale
+    default: return application.decision === status
+  }
+}
+
+export function filterApplications(applications, query, status = '') {
   const normalizedQuery = String(query || '').trim().toLocaleLowerCase()
-  if (!normalizedQuery) return applications
-  return applications.filter(application =>
-    `${application.student_name || ''} ${application.job_title || ''}`.toLocaleLowerCase().includes(normalizedQuery),
+  return (applications || []).filter(application =>
+    applicationMatchesStatus(application, status) && (!normalizedQuery ||
+      [application.student_name, application.job_title, application.student_email, application.register_number]
+        .filter(Boolean).join(' ').toLocaleLowerCase().includes(normalizedQuery)),
   )
 }
 
@@ -71,3 +116,65 @@ export function isInterviewMissed(row, now = Date.now()) {
   const start = new Date(row.scheduled_at).getTime()
   return Number.isFinite(start) && now > start + 15 * 60 * 1000
 }
+
+/** A message when a filter's score or date range is back to front, otherwise ''. Dates are yyyy-mm-dd strings. */
+export function filterRangeProblem({ min_score: min, max_score: max, date_from: from, date_to: to } = {}) {
+  if (min !== '' && min != null && max !== '' && max != null && Number(min) > Number(max)) return 'Minimum score cannot be higher than the maximum score.'
+  if (from && to && from > to) return 'From date cannot be after the To date.'
+  return ''
+}
+
+/** True when a saved test answer holds something: text, a choice, a list of choices or code (coding answers are { language, source }). */
+export function isAnswered(answer) {
+  if (answer === null || answer === undefined) return false
+  if (typeof answer === 'string') return answer.trim() !== ''
+  if (Array.isArray(answer)) return answer.length > 0
+  if (typeof answer === 'object') return 'source' in answer ? isAnswered(answer.source) : Object.values(answer).some(isAnswered)
+  return true
+}
+
+/** The confirmation shown before a student submits a test, naming unanswered and marked questions. */
+export function submitConfirmText(attempt) {
+  const questions = attempt?.adaptive ? [] : (attempt?.questions || [])
+  const unanswered = questions.filter(question => !isAnswered(question.answer)).length
+  const marked = questions.filter(question => question.marked_for_review).length
+  const parts = []
+  if (unanswered) parts.push(`${unanswered} unanswered question${unanswered === 1 ? '' : 's'}`)
+  if (marked) parts.push(`${marked} question${marked === 1 ? '' : 's'} marked for review`)
+  const lead = parts.length ? `You have ${parts.join(' and ')}. ` : questions.length ? 'All questions are answered. ' : ''
+  return `${lead}Submit this assessment now? You cannot change your answers after submission.`
+}
+
+/** A camera/microphone error from getUserMedia as plain advice; other errors keep their own message. */
+export function describeMediaError(error, fallback = 'The camera or microphone could not start.') {
+  switch (error?.name) {
+    case 'NotAllowedError':
+    case 'PermissionDeniedError':
+    case 'SecurityError':
+      return 'Camera and microphone access is blocked for this site. Click the camera or lock icon in the address bar, set Camera and Microphone to Allow, then reload the page and try again.'
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+    case 'OverconstrainedError':
+      return 'No camera or microphone was found. Connect one (or turn it on), then try again.'
+    case 'NotReadableError':
+    case 'TrackStartError':
+    case 'AbortError':
+      return 'The camera or microphone is in use by another app, such as a video call. Close that app, then try again.'
+    default:
+      return error?.message || fallback
+  }
+}
+
+export const RESUME_LIMIT_BYTES = 8 * 1024 * 1024
+export const JD_LIMIT_BYTES = 5 * 1024 * 1024
+
+/** A message when a chosen file is not one of the allowed types or is over the size limit, otherwise ''. */
+export function fileProblem(file, { types, limit, label = 'File' }) {
+  if (!file) return ''
+  const ext = String(file.name || '').toLowerCase().match(/\.[a-z0-9]+$/)?.[0] || ''
+  if (types && !types.includes(ext)) return `${label} must be a ${types.map(type => type.slice(1).toUpperCase()).join(', ').replace(/, ([^,]*)$/, ' or $1')} file.`
+  if (limit && file.size > limit) return `${label} must be ${Math.round(limit / 1024 / 1024)} MB or smaller (this one is ${(file.size / 1024 / 1024).toFixed(1)} MB).`
+  if (file.size === 0) return `${label} is empty.`
+  return ''
+}
+

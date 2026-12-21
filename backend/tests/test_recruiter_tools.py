@@ -61,6 +61,12 @@ class RankingServiceTests(unittest.TestCase):
         complete = ranking.rank([row("Abe", 90), row("Eve", 70, 1)], complete_only=True)
         self.assertEqual([item["name"] for item in complete], ["Abe"])
 
+    def test_rank_puts_fuller_records_before_a_single_high_score(self):
+        rows = [{"student_id": 1, "name": "Meera", "score": 80, "coverage": 1, "weighted": 4},
+                {"student_id": 2, "name": "Asha", "score": 73, "coverage": 3, "weighted": 4},
+                {"student_id": 3, "name": "Ravi", "score": 60, "coverage": 4, "weighted": 4}]
+        self.assertEqual([(item["name"], item["rank"]) for item in ranking.rank(rows)], [("Ravi", 1), ("Asha", 2), ("Meera", 3)])
+
     def test_group_averages_by_department_and_batch(self):
         rows = [
             {"department": "CSE", "batch": "2022-2026", "score": 80, "components": {"ats": 80, "aptitude": None, "coding": None, "interview": None}},
@@ -182,14 +188,14 @@ class RankingHttpTests(RecruiterToolsHttpBase):
         payload = response.json()
         alice = self.row(payload, self.alice)
         self.assertEqual(alice["components"], {"ats": 80.0, "aptitude": 60.0, "coding": 70.0, "interview": 60.0})
-        self.assertEqual((alice["score"], alice["coverage"], alice["rank"]), (67.5, 4, 2))  # Cara scores 70 on two results
+        self.assertEqual((alice["score"], alice["coverage"], alice["rank"]), (67.5, 4, 1))  # 4 of 4 results rank above Cara's 70 from 2
         self.assertEqual(alice["evidence"], {"ats_job": "Backend Developer", "tests": 2, "aptitude_tests": 1, "coding_tests": 1, "interviews": 1})
         bob = self.row(payload, self.bob)  # stale ATS, test still in review, interview not finished
         self.assertEqual(bob["components"], {"ats": None, "aptitude": None, "coding": None, "interview": None})
         self.assertIsNone(bob["score"])
         cara = self.row(payload, self.cara)
         self.assertEqual((cara["components"]["ats"], cara["components"]["aptitude"], cara["score"]), (50.0, 90.0, 70.0))
-        self.assertEqual([item["student_id"] for item in payload["rows"]], [self.cara.id, self.alice.id, self.bob.id])
+        self.assertEqual([item["student_id"] for item in payload["rows"]], [self.alice.id, self.cara.id, self.bob.id])
         self.assertEqual(payload["options"], {"departments": ["CSE", "ECE"], "batches": ["2022-2026", "2023-2027"]})
         self.assertIn("not as a hiring decision", payload["note"])
         self.assertNotIn("email", alice)
