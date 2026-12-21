@@ -19,6 +19,17 @@ function reportConnection(reachable) {
 /** The message a section should show for an error: '' for "server unreachable", which the app-wide banner covers. */
 export const shownError = message => (message === SERVER_UNREACHABLE ? '' : message)
 
+/**
+ * Page-wide messages (App.jsx `error` / `success`) belong to the page they were shown on.
+ * Call after each render with the page the message was shown on (`owner`), the current page, the current message text and
+ * the text seen last time. A new message takes the current page, so one set together with a page change (Apply opens
+ * My applications with "Application submitted") stays. Moving to another page while an older message is up clears it.
+ */
+export function pageMessageStep({ owner, page, message, previousMessage }) {
+  if (message && message !== previousMessage) return { owner: page, clear: false }
+  return { owner, clear: Boolean(message) && owner !== page }
+}
+
 export async function apiFetch({ base = '', path, token, options = {}, onUnauthorized, fetchImpl = globalThis.fetch }) {
   const headers = { ...(options.headers || {}) }
   const hasFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
@@ -122,6 +133,19 @@ export function filterRangeProblem({ min_score: min, max_score: max, date_from: 
   if (min !== '' && min != null && max !== '' && max != null && Number(min) > Number(max)) return 'Minimum score cannot be higher than the maximum score.'
   if (from && to && from > to) return 'From date cannot be after the To date.'
   return ''
+}
+
+const monthIndex = date => date.getFullYear() * 12 + date.getMonth()
+
+/** The month a date picker should show: the first of `view`'s month, moved back to `max`'s month when it is later. `max` may be null. */
+export function clampPickerMonth(view, max) {
+  if (max && monthIndex(view) > monthIndex(max)) return new Date(max.getFullYear(), max.getMonth(), 1)
+  return new Date(view.getFullYear(), view.getMonth(), 1)
+}
+
+/** True when a date picker may show this month: always without a `max`, otherwise up to and including `max`'s month. */
+export function pickerMonthAllowed(year, month, max) {
+  return !max || year * 12 + month <= monthIndex(max)
 }
 
 /** True when a saved test answer holds something: text, a choice, a list of choices or code (coding answers are { language, source }). */

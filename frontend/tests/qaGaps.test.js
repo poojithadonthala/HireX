@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  SERVER_UNREACHABLE, apiFetch, describeMediaError, fileProblem, filterApplications, filterRangeProblem,
-  isAnswered, shownError, submitConfirmText,
+  SERVER_UNREACHABLE, apiFetch, clampPickerMonth, describeMediaError, fileProblem, filterApplications, filterRangeProblem,
+  isAnswered, pageMessageStep, pickerMonthAllowed, shownError, submitConfirmText,
 } from '../src/apiClient.js'
 import { pageFromHash, routeFor } from '../src/routes.js'
 
@@ -93,4 +93,34 @@ test('page addresses round-trip for each role and refuse pages the role cannot o
       assert.equal(pageFromHash(role, routeFor(role, page)).page, page)
     }
   }
+})
+
+test('the date picker never shows a month after its latest allowed date', () => {
+  const max = new Date(2010, 11, 21) // date of birth limit: 21 Dec 2010
+  const shown = date => [date.getFullYear(), date.getMonth(), date.getDate()]
+  assert.deepEqual(shown(clampPickerMonth(new Date(2011, 0, 1), max)), [2010, 11, 1])
+  assert.deepEqual(shown(clampPickerMonth(new Date(2026, 5, 14), max)), [2010, 11, 1])
+  assert.deepEqual(shown(clampPickerMonth(new Date(2010, 11, 30), max)), [2010, 11, 1])
+  assert.deepEqual(shown(clampPickerMonth(new Date(2009, 3, 9), max)), [2009, 3, 1])
+  assert.deepEqual(shown(clampPickerMonth(new Date(2031, 1, 5), null)), [2031, 1, 1])
+  assert.equal(pickerMonthAllowed(2010, 11, max), true)
+  assert.equal(pickerMonthAllowed(2010, 12, max), false, 'month 12 is January of the next year: Next month is disabled')
+  assert.equal(pickerMonthAllowed(2011, 0, max), false)
+  assert.equal(pickerMonthAllowed(1990, 5, max), true)
+  assert.equal(pickerMonthAllowed(2999, 0, null), true)
+})
+
+test('a page-wide message stays on its own page and is cleared when the user moves to another page', () => {
+  const resumeError = 'Resume must be 8 MB or smaller (this one is 9.0 MB).'
+  assert.deepEqual(pageMessageStep({ owner: 'Dashboard', page: 'Resume', message: resumeError, previousMessage: '' }), { owner: 'Resume', clear: false })
+  assert.deepEqual(pageMessageStep({ owner: 'Resume', page: 'Resume', message: resumeError, previousMessage: resumeError }), { owner: 'Resume', clear: false })
+  assert.deepEqual(pageMessageStep({ owner: 'Resume', page: 'AI Interviews', message: resumeError, previousMessage: resumeError }), { owner: 'Resume', clear: true })
+  const applied = 'Application submitted. Upload your resume to start ATS screening.'
+  assert.deepEqual(
+    pageMessageStep({ owner: 'Available Jobs', page: 'My Applications', message: applied, previousMessage: '' }),
+    { owner: 'My Applications', clear: false },
+    'a message set together with a page change belongs to the new page',
+  )
+  assert.deepEqual(pageMessageStep({ owner: 'Resume', page: 'AI Interviews', message: '', previousMessage: resumeError }), { owner: 'Resume', clear: false })
+  assert.deepEqual(pageMessageStep({ owner: 'Dashboard', page: 'Profile', message: '', previousMessage: '' }), { owner: 'Dashboard', clear: false })
 })

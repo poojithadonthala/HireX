@@ -1046,7 +1046,17 @@ button.attention-row:hover span, button.attention-row:focus-visible span { text-
 /* Candidate applications: status filter, narrower table */
 .table-tools .table-filter { margin-left: auto; margin-right: 14px; }
 .table-tools .table-filter select { min-height: 36px; padding: 0 30px 0 10px; border-radius: 9px; }
-table.applications-table { min-width: 860px; }
+/* Fits a 1280px window without sideways scrolling: tighter cells and wrapping text (tables default to nowrap).
+   Below 640px of room the table scrolls inside its frame instead of squashing. */
+.app table.applications-table { min-width: 640px; }
+.app table.applications-table :is(th, td) { padding: 12px 10px !important; white-space: normal; vertical-align: middle; }
+.app table.applications-table :is(th, td):first-child { padding-left: 16px !important; }
+.app table.applications-table th { letter-spacing: .06em !important; }
+.app table.applications-table .person small { overflow-wrap: anywhere; }
+.app table.applications-table :is(.badge, .hx-row-actions, .score-cell) { white-space: nowrap; }
+/* Score, status, decision, stage and actions (counted from the end, so the student table without a Candidate column
+   matches) take only the width they need; the spare room goes to the candidate and job role. */
+.app table.applications-table :is(th, td):is(:nth-last-child(-n+5)) { width: 1%; }
 .cell-stack { display: grid; gap: 2px; }
 .cell-stack small { color: var(--nx-muted, #64748b); }
 @media (max-width: 720px) { .table-tools { height: auto !important; flex-wrap: wrap; gap: 8px; padding: 10px 12px !important; } .table-tools .table-filter { margin: 0; } }
