@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Ban, Filter, RotateCcw, ShieldCheck, Trophy } from 'lucide-react'
-import { apiFetch } from './apiClient'
+import { apiFetch, describeApiError } from './apiClient'
 
 // Recruiter tools: candidate ranking with adjustable weights, and suspending or reactivating student accounts.
 
@@ -9,8 +9,7 @@ function useAdminApi({ apiBase, token, onUnauthorized }) {
     const response = await apiFetch({ base: apiBase, path, token, options, onUnauthorized })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) {
-      const detail = Array.isArray(payload.detail) ? payload.detail.map(item => item.msg).join(' ') : payload.detail
-      throw new Error(detail || `Request failed (${response.status}).`)
+      throw new Error(describeApiError(payload.detail, `Request failed (${response.status}).`))
     }
     return payload
   }, [apiBase, token, onUnauthorized])

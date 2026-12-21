@@ -131,6 +131,8 @@ def validate_question(data: dict[str, Any], db: Session | None = None, *, check_
         issues.append("Marks must be greater than zero.")
     if float(data.get("negative_marks") or 0) < 0:
         issues.append("Negative marks cannot be below zero.")
+    elif float(data.get("negative_marks") or 0) > float(data.get("marks") or 0) > 0:
+        issues.append("Negative marks cannot be more than the marks for a correct answer.")
     if kind in {"single_choice", "multiple_select"}:
         if len(options) < 2:
             issues.append("Choice questions need at least two answer options.")

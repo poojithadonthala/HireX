@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, FileSearch, Gauge, Mic, MicOff, RefreshCw, Target, Volume2 } from 'lucide-react'
-import { apiFetch } from './apiClient'
+import { apiFetch, describeApiError } from './apiClient'
 
 // Student self-service tools: placement readiness, resume vs any job description, and practice AI interviews.
 
@@ -9,8 +9,7 @@ function useStudentToolsApi({ apiBase, token, onUnauthorized }) {
     const response = await apiFetch({ base: apiBase, path: `/api/student-tools${path}`, token, options, onUnauthorized })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) {
-      const detail = Array.isArray(payload.detail) ? payload.detail.map(item => item.msg).join(' ') : payload.detail
-      throw new Error(detail || `Request failed (${response.status}).`)
+      throw new Error(describeApiError(payload.detail, `Request failed (${response.status}).`))
     }
     return payload
   }, [apiBase, token, onUnauthorized])

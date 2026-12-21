@@ -48,6 +48,14 @@ app.include_router(interview_router)
 app.include_router(notifications_router)
 app.include_router(student_tools_router)
 UPLOADS=Path(__file__).resolve().parents[1]/'uploads'; UPLOADS.mkdir(exist_ok=True)
+PHONE_MESSAGE='Enter a valid phone number (6 to 15 digits).'
+def clean_phone(value):
+    """Trimmed phone number or None; digits with + ( ) - . and spaces, 6 to 15 digits."""
+    if value is None: return None
+    value=str(value).strip()
+    if not value: return None
+    if not re.fullmatch(r'[0-9+()\-.\s]+',value) or not 6<=sum(ch.isdigit() for ch in value)<=15: raise ValueError(PHONE_MESSAGE)
+    return value
 class Registration(BaseModel):
     name:str=Field(min_length=2,max_length=120); email:EmailStr; password:str=Field(min_length=8,max_length=128); department:str=Field(min_length=1,max_length=120); register_number:str=Field(min_length=1,max_length=80)
     date_of_birth:date|None=None; academic_year:str|None=Field(default=None,max_length=40); study_level:str|None=Field(default=None,max_length=20); branch:str|None=Field(default=None,max_length=120); department_description:str|None=Field(default=None,max_length=2000); about:str|None=Field(default=None,max_length=2000); address:str|None=Field(default=None,max_length=1000); section:str|None=Field(default=None,max_length=40); institution:str|None=Field(default=None,max_length=180); additional_email:EmailStr|None=None; phone_number:str|None=Field(default=None,max_length=40); gender:str|None=Field(default=None,max_length=40); guardian_name:str|None=Field(default=None,max_length=160)
@@ -79,7 +87,7 @@ def user_json(u,include_private=False):
     if include_private:
         result.update({key:getattr(u,key) for key in ('date_of_birth','academic_year','study_level','branch','department_description','about','address','section','institution','additional_email','phone_number','gender','guardian_name')})
     return result
-def job_json(j): return {'id':j.id,'title':j.title,'description':j.description,'minimum_score':j.minimum_score,'required_skills':j.required_skills.splitlines(),'optional_skills':j.optional_skills.splitlines(),'active':j.active,'created_at':j.created_at.isoformat()}
+def job_json(j): return {'id':j.id,'title':j.title,'description':j.description,'minimum_score':j.minimum_score,'required_skills':j.required_skills.splitlines(),'optional_skills':j.optional_skills.splitlines(),'active':j.active,'created_at':_utc_iso(j.created_at)}
 def _job_criteria_snapshot(job):
     return {
         'title':job.title or '',
@@ -117,10 +125,18 @@ def app_json(a):
             'decision':a.decision,'decision_label':DECISION_LABELS.get(a.decision),'decision_at':_utc_iso(a.decision_at),'closed':a.decision in CLOSED_DECISIONS,
             'details':{'phone':a.phone,'experience_summary':a.experience_summary,'cover_letter':a.cover_letter,'portfolio_url':a.portfolio_url,'availability':a.availability},
             'hr_interview':hr_interview_json(a.hr_interview)}
+def _display_stage(a):
+    """Stage shown to people: a recruiter decision moves the application past ATS screening."""
+    if a.decision=='hired': return 'Hired'
+    if a.decision=='rejected': return 'Not selected'
+    if a.decision=='shortlisted':
+        invite=a.hr_interview
+        return 'HR interview' if invite is not None and invite.cancelled_at is None else 'Shortlisted'
+    return a.current_stage
 def _app_core_json(a):
     details=_analysis_details(a) if a.result else None
     stale=bool(details and details['is_stale'])
-    return {'id':a.id,'student_id':a.student_id,'student_name':a.student.name,'student_email':a.student.email,'department':a.student.department,'register_number':a.student.register_number,'photo_url':'/api/profile/photo' if a.student.profile_photo else None,'job_id':a.job_id,'job_title':a.job.title,'analysis_job_title':(details or {}).get('job_context',{}).get('title',a.job.title),'status':'Reanalysis Required' if stale else a.status,'current_stage':'ATS Reanalysis Required' if stale else a.current_stage,'created_at':a.created_at.isoformat(),'score':None if stale else (a.result.overall_score if a.result else None),'historical_score':a.result.overall_score if stale else None,'qualification_status':'STALE' if stale else (a.result.qualification_status if a.result else 'Pending'),'analysis_stale':stale,'has_resume':bool(a.resume),'assessment_at':a.result.created_at.isoformat() if a.result else None}
+    return {'id':a.id,'student_id':a.student_id,'student_name':a.student.name,'student_email':a.student.email,'department':a.student.department,'register_number':a.student.register_number,'photo_url':'/api/profile/photo' if a.student.profile_photo else None,'job_id':a.job_id,'job_title':a.job.title,'analysis_job_title':(details or {}).get('job_context',{}).get('title',a.job.title),'status':'Reanalysis Required' if stale else a.status,'current_stage':'ATS Reanalysis Required' if stale else _display_stage(a),'created_at':_utc_iso(a.created_at),'score':None if stale else (a.result.overall_score if a.result else None),'historical_score':a.result.overall_score if stale else None,'qualification_status':'STALE' if stale else (a.result.qualification_status if a.result else 'Pending'),'analysis_stale':stale,'has_resume':bool(a.resume),'assessment_at':_utc_iso(a.result.created_at) if a.result else None}
 @app.get('/api/health')
 @app.get('/health')
 def health(): return {'status':'ok'}
@@ -135,8 +151,8 @@ def register(data:Registration,db:Session=Depends(get_db)):
     if not register_number: raise HTTPException(422,'Register number is required.')
     if db.query(User).filter(User.role=='student',func.lower(User.register_number)==register_number.lower()).first(): raise HTTPException(409,'That register number is already in use.')
     if data.date_of_birth and data.date_of_birth>=date.today(): raise HTTPException(422,'Date of birth must be in the past.')
-    phone=(data.phone_number or '').strip()
-    if phone and not re.fullmatch(r'[+()\d .-]{7,40}',phone): raise HTTPException(422,'Enter a valid phone number.')
+    try: clean_phone(data.phone_number)
+    except ValueError: raise HTTPException(422,PHONE_MESSAGE)
     fields=('date_of_birth','academic_year','study_level','branch','department_description','about','address','section','institution','phone_number','gender','guardian_name')
     if data.academic_year and not re.fullmatch(r'\d{4}-\d{4}',data.academic_year.strip()): raise HTTPException(422,'Academic year must use the format 2023-2027.')
     if data.study_level and data.study_level not in {'UG','PG'}: raise HTTPException(422,'Choose UG or PG for study level.')
@@ -216,8 +232,8 @@ def update_profile(data:ProfileInput,db:Session=Depends(get_db),u:User=Depends(c
     if u.role=='student' and not register_number: raise HTTPException(422,'Register number is required for student accounts.')
     if register_number and db.query(User).filter(User.id!=u.id,User.role=='student',func.lower(User.register_number)==register_number.lower()).first(): raise HTTPException(409,'That register number is already in use.')
     if data.date_of_birth and data.date_of_birth>=date.today(): raise HTTPException(422,'Date of birth must be in the past.')
-    phone=(data.phone_number or '').strip()
-    if phone and not re.fullmatch(r'[+()\d .-]{7,40}',phone): raise HTTPException(422,'Enter a valid phone number.')
+    try: clean_phone(data.phone_number)
+    except ValueError: raise HTTPException(422,PHONE_MESSAGE)
     u.name=name; u.department=department; u.register_number=register_number
     if data.academic_year and not re.fullmatch(r'\d{4}-\d{4}',data.academic_year.strip()): raise HTTPException(422,'Academic year must use the format 2023-2027.')
     if data.study_level and data.study_level not in {'UG','PG'}: raise HTTPException(422,'Choose UG or PG for study level.')
@@ -464,11 +480,34 @@ def delete_profile_photo(db:Session=Depends(get_db),u:User=Depends(current_user)
 @app.get('/api/jobs')
 def jobs(db:Session=Depends(get_db),u:User=Depends(current_user)):
     return [job_json(j) for j in db.query(Job).filter_by(active=True).order_by(Job.created_at.desc()).all()]
+JOB_TITLE_MAX=160; JOB_SKILL_MAX=80
+def _clean_skills(values,exclude=()):
+    """Trim skills, drop blanks and case-insensitive repeats (and any already listed in exclude)."""
+    seen={skill.casefold() for skill in exclude}; cleaned=[]
+    for value in values or []:
+        skill=' '.join(str(value).split())
+        if not skill or skill.casefold() in seen: continue
+        if len(skill)>JOB_SKILL_MAX: raise HTTPException(422,f'Each skill must be {JOB_SKILL_MAX} characters or fewer.')
+        seen.add(skill.casefold()); cleaned.append(skill)
+    return cleaned
+def _clean_job(data,db,existing=None,blank_status=422):
+    """Validated job values shared by create and update; refuses blank fields and duplicate active titles."""
+    title=' '.join(data.title.split()); description=data.description.strip()
+    if not title: raise HTTPException(blank_status,'Job title is required.')
+    if len(title)>JOB_TITLE_MAX: raise HTTPException(422,f'Job title must be {JOB_TITLE_MAX} characters or fewer.')
+    if not description: raise HTTPException(blank_status,'Job description is required.')
+    required=_clean_skills(data.required_skills)
+    if not required: raise HTTPException(blank_status,'At least one required skill is required.')
+    optional=_clean_skills(data.optional_skills,exclude=required)
+    unchanged=existing is not None and existing.active and (existing.title or '').strip().lower()==title.lower()
+    if data.active and not unchanged:
+        clash=db.query(Job).filter(Job.active.is_(True),func.lower(Job.title)==title.lower())
+        if existing is not None: clash=clash.filter(Job.id!=existing.id)
+        if clash.first(): raise HTTPException(409,'An active job role with this title already exists.')
+    return {'title':title,'description':description,'minimum_score':data.minimum_score,'required_skills':'\n'.join(required),'optional_skills':'\n'.join(optional),'active':data.active}
 @app.post('/api/jobs')
 def create_job(data:JobInput,db:Session=Depends(get_db),u:User=Depends(require_admin)):
-    if not data.description.strip(): raise HTTPException(400,'Job description is required.')
-    if not data.required_skills: raise HTTPException(400,'At least one required skill is required.')
-    j=Job(title=data.title,description=data.description,minimum_score=data.minimum_score,required_skills='\n'.join(data.required_skills),optional_skills='\n'.join(data.optional_skills),active=data.active,created_by=u.id); db.add(j); db.commit(); db.refresh(j); return job_json(j)
+    j=Job(**_clean_job(data,db,blank_status=400),created_by=u.id); db.add(j); db.commit(); db.refresh(j); return job_json(j)
 @app.get('/api/jobs/{jid}')
 def get_job(jid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
     j=db.get(Job,jid)
@@ -478,14 +517,7 @@ def get_job(jid:int,db:Session=Depends(get_db),u:User=Depends(current_user)):
 def update_job(jid:int,data:JobInput,db:Session=Depends(get_db),u:User=Depends(require_admin)):
     j=db.get(Job,jid)
     if not j: raise HTTPException(404,'Job not found')
-    if not data.title.strip(): raise HTTPException(422,'Job title is required.')
-    if not data.description.strip(): raise HTTPException(422,'Job description is required.')
-    required=[skill.strip() for skill in data.required_skills if skill.strip()]
-    if not required: raise HTTPException(422,'At least one required skill is required.')
-    values=data.model_dump()
-    values['required_skills']=required
-    values['optional_skills']=[skill.strip() for skill in data.optional_skills if skill.strip()]
-    for k,v in values.items(): setattr(j,k,'\n'.join(v) if isinstance(v,list) else v)
+    for k,v in _clean_job(data,db,existing=j).items(): setattr(j,k,v)
     db.commit(); db.refresh(j); return job_json(j)
 @app.delete('/api/jobs/{jid}')
 def delete_job(jid:int,db:Session=Depends(get_db),u:User=Depends(require_admin)):
@@ -497,8 +529,9 @@ def _application_details(data):
     if data is None: return {}
     values={key:(value.strip() or None) if isinstance(value,str) else value for key,value in data.model_dump().items()}
     phone=values.get('phone')
-    if phone and (not re.fullmatch(r'[0-9+()\-.\s]+',phone) or not 6<=sum(ch.isdigit() for ch in phone)<=15):
-        raise HTTPException(422,'Enter a valid phone number (6 to 15 digits).')
+    if phone:
+        try: values['phone']=clean_phone(phone)
+        except ValueError: raise HTTPException(422,PHONE_MESSAGE)
     url=values.get('portfolio_url')
     if url:
         parts=urlsplit(url)
@@ -687,7 +720,7 @@ def candidates(db:Session=Depends(get_db),u:User=Depends(require_admin),departme
         if app_row:
             item=app_json(app_row)
         else:
-            item={'student_id':person.id,'student_name':person.name,'student_email':person.email,'department':person.department,'register_number':person.register_number,'job_id':None,'job_title':'No application yet','status':'Registered','current_stage':'Not started','created_at':person.created_at.isoformat(),'score':None,'qualification_status':'Pending','has_resume':False,'assessment_at':None}
+            item={'student_id':person.id,'student_name':person.name,'student_email':person.email,'department':person.department,'register_number':person.register_number,'job_id':None,'job_title':'No application yet','status':'Registered','current_stage':'Not started','created_at':_utc_iso(person.created_at),'score':None,'qualification_status':'Pending','has_resume':False,'assessment_at':None}
         item.update({'photo_url':f'/api/admin/candidates/{person.id}/photo?v={Path(person.profile_photo).name}' if person.profile_photo else None,'applications_count':db.query(Application).filter_by(student_id=person.id).count(),'account_status':'suspended' if is_suspended(person) else 'active'}); result.append(item)
     return {'items':result,'total':total,'limit':limit,'offset':offset}
 
@@ -854,7 +887,7 @@ def analytics(db:Session=Depends(get_db),u:User=Depends(require_admin),departmen
         for key,values in component_values.items():
             value=details.get('scores',{}).get(key)
             if isinstance(value,(int,float)): values.append(value)
-        trend.append({'date':app_row.result.created_at.isoformat(),'score':app_row.result.overall_score,'student_id':app_row.student_id,'job_id':app_row.job_id})
+        trend.append({'date':_utc_iso(app_row.result.created_at),'score':app_row.result.overall_score,'student_id':app_row.student_id,'job_id':app_row.job_id})
     components=[{'component':key,'average_score':round(sum(values)/len(values),1),'count':len(values)} for key,values in component_values.items() if values]
     by_job=[{'job_id':v['job_id'],'title':v['title'],'screened':v['screened'],'count':v['screened'],'average_score':round(sum(v['scores'])/len(v['scores']),1)} for v in jobs.values()]
     application_restricted=any([job_id is not None,status,min_score is not None,max_score is not None,date_from,date_to,search])
@@ -867,7 +900,7 @@ def analytics(db:Session=Depends(get_db),u:User=Depends(require_admin),departmen
         if search:
             term=f'%{search.strip().lower()}%'; users=users.filter(or_(func.lower(User.name).like(term),func.lower(User.email).like(term),func.lower(func.coalesce(User.register_number,'')).like(term),func.lower(func.coalesce(User.department,'')).like(term)))
         candidate_count=users.count()
-    return {'candidates':candidate_count,'total_resumes_screened':len(screened),'stale_analyses':len(stale_results),'qualified':qualified,'not_qualified':len(screened)-qualified,'average_score':round(sum(scores)/len(scores),1) if scores else None,'highest_score':max(scores) if scores else None,'active_job_roles':active_jobs.count(),'score_distribution':distribution,'qualification':{'qualified':qualified,'not_qualified':len(screened)-qualified},'department_analysis':department_analysis,'by_job':by_job,'component_performance':components,'trend':trend,'applications':len(records),'students':candidate_count,'jobs':active_jobs.count(),'screened':len(screened),'rejected':len(screened)-qualified,'filter_options':{'departments':[x[0] for x in db.query(User.department).filter(User.role=='student',User.department.is_not(None)).distinct().order_by(User.department).all()],'jobs':[{'id':j.id,'title':j.title} for j in db.query(Job).order_by(Job.title).all()]}}
+    return {'candidates':candidate_count,'total_resumes_screened':len(screened),'stale_analyses':len(stale_results),'qualified':qualified,'not_qualified':len(screened)-qualified,'average_score':round(sum(scores)/len(scores),1) if scores else None,'highest_score':max(scores) if scores else None,'active_job_roles':active_jobs.count(),'score_distribution':distribution,'qualification':{'qualified':qualified,'not_qualified':len(screened)-qualified},'department_analysis':department_analysis,'by_job':by_job,'component_performance':components,'trend':trend,'applications':len(records),'students':candidate_count,'jobs':active_jobs.count(),'screened':len(screened),'rejected':len(screened)-qualified,'filter_options':{'departments':[x[0] for x in db.query(User.department).filter(User.role=='student',User.department.is_not(None)).distinct().order_by(User.department).all()],'jobs':[{'id':j.id,'title':j.title if j.active else f'{j.title} (closed)'} for j in db.query(Job).filter(or_(Job.active.is_(True),Job.id.in_(db.query(Application.job_id)))).order_by(Job.title).all() if (j.title or '').strip()]}}
 def report_data(aid,db,u):
     a=db.get(Application,aid); owned(a,u)
     if not a.result: raise HTTPException(404,'Analysis is not available yet.')
