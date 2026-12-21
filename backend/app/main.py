@@ -56,6 +56,27 @@ def clean_phone(value):
     if not value: return None
     if not re.fullmatch(r'[0-9+()\-.\s]+',value) or not 6<=sum(ch.isdigit() for ch in value)<=15: raise ValueError(PHONE_MESSAGE)
     return value
+PASSWORD_RULE_MESSAGE='Use at least 8 characters, including a letter and a number.'
+def check_new_password(value):
+    """New passwords need a letter and a digit on top of the 8-128 length the models enforce."""
+    if not re.search(r'[A-Za-z]',value or '') or not re.search(r'\d',value or ''): raise HTTPException(422,PASSWORD_RULE_MESSAGE)
+MIN_STUDENT_AGE=16
+def check_profile_dates(date_of_birth,academic_year):
+    """Shared sign-up/profile rules: a realistic birth date and an academic period that ends after it starts."""
+    if date_of_birth:
+        today=date.today()
+        if date_of_birth>=today: raise HTTPException(422,'Date of birth must be in the past.')
+        age=today.year-date_of_birth.year-((today.month,today.day)<(date_of_birth.month,date_of_birth.day))
+        if age<MIN_STUDENT_AGE: raise HTTPException(422,f'You must be at least {MIN_STUDENT_AGE} years old.')
+        if age>100: raise HTTPException(422,'Enter a valid date of birth.')
+    text=(academic_year or '').strip()
+    if text:
+        match=re.fullmatch(r'(\d{4})-(\d{4})',text)
+        if not match: raise HTTPException(422,'Academic year must use the format 2023-2027.')
+        start,end=int(match.group(1)),int(match.group(2))
+        if start<1950 or end>today_year()+10 or end<=start or end-start>6:
+            raise HTTPException(422,'Academic year must end after it starts and span at most 6 years, for example 2023-2027.')
+def today_year(): return date.today().year
 class Registration(BaseModel):
     name:str=Field(min_length=2,max_length=120); email:EmailStr; password:str=Field(min_length=8,max_length=128); department:str=Field(min_length=1,max_length=120); register_number:str=Field(min_length=1,max_length=80)
     date_of_birth:date|None=None; academic_year:str|None=Field(default=None,max_length=40); study_level:str|None=Field(default=None,max_length=20); branch:str|None=Field(default=None,max_length=120); department_description:str|None=Field(default=None,max_length=2000); about:str|None=Field(default=None,max_length=2000); address:str|None=Field(default=None,max_length=1000); section:str|None=Field(default=None,max_length=40); institution:str|None=Field(default=None,max_length=180); additional_email:EmailStr|None=None; phone_number:str|None=Field(default=None,max_length=40); gender:str|None=Field(default=None,max_length=40); guardian_name:str|None=Field(default=None,max_length=160)
@@ -150,11 +171,12 @@ def register(data:Registration,db:Session=Depends(get_db)):
     if not department: raise HTTPException(422,'Department is required.')
     if not register_number: raise HTTPException(422,'Register number is required.')
     if db.query(User).filter(User.role=='student',func.lower(User.register_number)==register_number.lower()).first(): raise HTTPException(409,'That register number is already in use.')
-    if data.date_of_birth and data.date_of_birth>=date.today(): raise HTTPException(422,'Date of birth must be in the past.')
+    check_new_password(data.password)
+    check_profile_dates(data.date_of_birth,data.academic_year)
+    if data.additional_email and str(data.additional_email).strip().casefold()==email: raise HTTPException(422,'Additional email must be different from your login email.')
     try: clean_phone(data.phone_number)
     except ValueError: raise HTTPException(422,PHONE_MESSAGE)
     fields=('date_of_birth','academic_year','study_level','branch','department_description','about','address','section','institution','phone_number','gender','guardian_name')
-    if data.academic_year and not re.fullmatch(r'\d{4}-\d{4}',data.academic_year.strip()): raise HTTPException(422,'Academic year must use the format 2023-2027.')
     if data.study_level and data.study_level not in {'UG','PG'}: raise HTTPException(422,'Choose UG or PG for study level.')
     if email_exists: return {'message':'If an account can be created, verification instructions will be sent.','email':email,'verification_required':True}
     values={key:(getattr(data,key).strip() if isinstance(getattr(data,key),str) else getattr(data,key)) for key in fields}
@@ -231,11 +253,13 @@ def update_profile(data:ProfileInput,db:Session=Depends(get_db),u:User=Depends(c
     if u.role=='student' and not department: raise HTTPException(422,'Department is required for student accounts.')
     if u.role=='student' and not register_number: raise HTTPException(422,'Register number is required for student accounts.')
     if register_number and db.query(User).filter(User.id!=u.id,User.role=='student',func.lower(User.register_number)==register_number.lower()).first(): raise HTTPException(409,'That register number is already in use.')
-    if data.date_of_birth and data.date_of_birth>=date.today(): raise HTTPException(422,'Date of birth must be in the past.')
+    check_profile_dates(data.date_of_birth,data.academic_year)
     try: clean_phone(data.phone_number)
     except ValueError: raise HTTPException(422,PHONE_MESSAGE)
+    # Only compared with the user's own login email: refusing another account's address would reveal which emails are registered.
+    if data.additional_email and str(data.additional_email).strip().casefold()==(u.email or '').casefold():
+        raise HTTPException(422,'Additional email must be different from your login email.')
     u.name=name; u.department=department; u.register_number=register_number
-    if data.academic_year and not re.fullmatch(r'\d{4}-\d{4}',data.academic_year.strip()): raise HTTPException(422,'Academic year must use the format 2023-2027.')
     if data.study_level and data.study_level not in {'UG','PG'}: raise HTTPException(422,'Choose UG or PG for study level.')
     for key in ('date_of_birth','academic_year','study_level','branch','department_description','about','address','section','institution','phone_number','gender','guardian_name'):
         value=getattr(data,key); setattr(u,key,value.strip() if isinstance(value,str) else value)
@@ -245,6 +269,7 @@ def update_profile(data:ProfileInput,db:Session=Depends(get_db),u:User=Depends(c
 def change_password(data:PasswordInput,db:Session=Depends(get_db),u:User=Depends(current_user)):
     if not verify_password(data.current_password,u.password_hash): raise HTTPException(400,'Current password is incorrect.')
     if data.new_password!=data.confirm_password: raise HTTPException(422,'New password and confirmation do not match.')
+    check_new_password(data.new_password)
     if verify_password(data.new_password,u.password_hash): raise HTTPException(422,'Choose a new password different from your current password.')
     u.password_hash=hash_password(data.new_password); u.token_version=int(u.token_version or 0)+1; db.commit(); return {'message':'Password changed successfully. Sign in again to continue.'}
 def password_reset_hash(email,code):
@@ -439,6 +464,7 @@ def request_password_reset(data:PasswordResetRequest,db:Session=Depends(get_db))
 def confirm_password_reset(data:PasswordResetConfirm,db:Session=Depends(get_db)):
     email=str(data.email).strip().casefold()
     if data.new_password!=data.confirm_password: raise HTTPException(422,'New password and confirmation do not match.')
+    check_new_password(data.new_password)
     record=db.query(PasswordResetCode).filter_by(email=email).first()
     if not record or record.expires_at<datetime.utcnow() or record.attempts>=5:
         if record: db.delete(record); db.commit()
@@ -478,8 +504,11 @@ def delete_profile_photo(db:Session=Depends(get_db),u:User=Depends(current_user)
         u.profile_photo=None; db.commit()
     return user_json(u,include_private=True)
 @app.get('/api/jobs')
-def jobs(db:Session=Depends(get_db),u:User=Depends(current_user)):
-    return [job_json(j) for j in db.query(Job).filter_by(active=True).order_by(Job.created_at.desc()).all()]
+def jobs(include_closed:bool=False,db:Session=Depends(get_db),u:User=Depends(current_user)):
+    """Open roles for everyone; recruiters may add include_closed=true to also see closed roles."""
+    query=db.query(Job)
+    if not (include_closed and u.role=='admin'): query=query.filter_by(active=True)
+    return [job_json(j) for j in query.order_by(Job.created_at.desc()).all()]
 JOB_TITLE_MAX=160; JOB_SKILL_MAX=80
 def _clean_skills(values,exclude=()):
     """Trim skills, drop blanks and case-insensitive repeats (and any already listed in exclude)."""
@@ -671,13 +700,17 @@ def placement_readiness(db:Session=Depends(get_db),u:User=Depends(current_user))
                              missing_skills=((latest[1].get('missing_skills') or {}).get('critical') or []) if latest else [],
                              assessment_percentages=[attempt.percentage for attempt in attempts if attempt.percentage is not None],
                              weak_topics=weak,interview_scores=interview_scores)
+def like_term(text):
+    """A case-folded LIKE pattern for a 'contains' search; % _ and \\ in the text match literally (use escape='\\')."""
+    cleaned=text.strip().lower().replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
+    return f'%{cleaned}%'
 def admin_application_query(db,department=None,register_number=None,search=None,job_id=None,status=None,min_score=None,max_score=None,date_from=None,date_to=None):
     q=db.query(Application).join(User,Application.student_id==User.id).join(Job,Application.job_id==Job.id).outerjoin(ATSResult,ATSResult.application_id==Application.id)
     if department: q=q.filter(func.lower(User.department)==department.lower())
-    if register_number: q=q.filter(func.lower(User.register_number).contains(register_number.lower()))
+    if register_number: q=q.filter(func.lower(User.register_number).contains(register_number.lower(),autoescape=True))
     if search:
-        term=f'%{search.strip().lower()}%'
-        q=q.filter(or_(func.lower(User.name).like(term),func.lower(User.email).like(term),func.lower(func.coalesce(User.register_number,'')).like(term),func.lower(func.coalesce(User.department,'')).like(term),func.lower(Job.title).like(term)))
+        term=like_term(search)
+        q=q.filter(or_(func.lower(User.name).like(term,escape='\\'),func.lower(User.email).like(term,escape='\\'),func.lower(func.coalesce(User.register_number,'')).like(term,escape='\\'),func.lower(func.coalesce(User.department,'')).like(term,escape='\\'),func.lower(Job.title).like(term,escape='\\')))
     if job_id is not None: q=q.filter(Application.job_id==job_id)
     if status:
         if status.lower()=='pending': q=q.filter(ATSResult.id.is_(None))
@@ -693,9 +726,9 @@ def admin_application_query(db,department=None,register_number=None,search=None,
 def candidates(db:Session=Depends(get_db),u:User=Depends(require_admin),department:str|None=None,register_number:str|None=None,search:str|None=None,job_id:int|None=None,status:str|None=None,min_score:float|None=Query(default=None,ge=0,le=100),max_score:float|None=Query(default=None,ge=0,le=100),date_from:date|None=None,date_to:date|None=None,limit:int=Query(default=25,ge=1,le=100),offset:int=Query(default=0,ge=0)):
     q=db.query(User,func.max(Application.id).label('latest_aid')).outerjoin(Application,Application.student_id==User.id).outerjoin(Job,Job.id==Application.job_id).outerjoin(ATSResult,ATSResult.application_id==Application.id).filter(User.role=='student')
     if department: q=q.filter(func.lower(User.department)==department.lower())
-    if register_number: q=q.filter(func.lower(User.register_number).contains(register_number.lower()))
+    if register_number: q=q.filter(func.lower(User.register_number).contains(register_number.lower(),autoescape=True))
     if search:
-        term=f'%{search.strip().lower()}%'; q=q.filter(or_(func.lower(User.name).like(term),func.lower(User.email).like(term),func.lower(func.coalesce(User.register_number,'')).like(term),func.lower(func.coalesce(User.department,'')).like(term),func.lower(func.coalesce(Job.title,'')).like(term)))
+        term=like_term(search); q=q.filter(or_(func.lower(User.name).like(term,escape='\\'),func.lower(User.email).like(term,escape='\\'),func.lower(func.coalesce(User.register_number,'')).like(term,escape='\\'),func.lower(func.coalesce(User.department,'')).like(term,escape='\\'),func.lower(func.coalesce(Job.title,'')).like(term,escape='\\')))
     if job_id is not None: q=q.filter(Application.job_id==job_id)
     if status:
         if status.lower()=='pending': q=q.filter(ATSResult.id.is_(None))
@@ -800,8 +833,12 @@ def candidate_ranking(db:Session=Depends(get_db),u:User=Depends(require_admin),j
     if batch and batch.strip(): students=students.filter(func.trim(User.academic_year)==batch.strip())
     if job: students=students.filter(User.id.in_(db.query(Application.student_id).filter(Application.job_id==job.id)))
     people=students.all(); ids=[person.id for person in people]
-    ats,aptitude,coding,interviews,tests={},{},{},{},{}
+    ats,aptitude,coding,interviews,tests,decisions={},{},{},{},{},{}
     if ids:
+        # Recruiter decisions, so closed candidates are marked (for the chosen job when one is selected).
+        decision_rows=db.query(Application.student_id,Application.decision).filter(Application.student_id.in_(ids))
+        if job: decision_rows=decision_rows.filter(Application.job_id==job.id)
+        for student_id,decision in decision_rows.all(): decisions.setdefault(student_id,[]).append(decision)
         # Latest up-to-date ATS analysis (for the chosen job when one is selected).
         applications=db.query(Application).filter(Application.student_id.in_(ids))
         if job: applications=applications.filter(Application.job_id==job.id)
@@ -842,13 +879,18 @@ def candidate_ranking(db:Session=Depends(get_db),u:User=Depends(require_admin),j
                 if isinstance(score,(int,float)) and not isinstance(score,bool): scores.setdefault(turn.session_id,[]).append(float(score))
             for row in sessions:
                 if scores.get(row.id): interviews.setdefault(row.candidate_id,[]).append(sum(scores[row.id])/len(scores[row.id]))
+    def decision_for(values):
+        if not values: return None
+        if 'hired' in values: return 'hired'
+        if all(value=='rejected' for value in values): return 'rejected'
+        return 'shortlisted' if 'shortlisted' in values else None
     rows=[]
     for person in people:
         components={'ats':round(ats[person.id][0],1) if person.id in ats else None,'aptitude':svc.mean(aptitude.get(person.id,[])),
                     'coding':svc.mean(coding.get(person.id,[])),'interview':svc.mean(interviews.get(person.id,[]))}
         rows.append({'student_id':person.id,'name':person.name,'register_number':person.register_number,
                      'department':(person.department or '').strip() or None,'batch':(person.academic_year or '').strip() or None,
-                     'account_status':'suspended' if is_suspended(person) else 'active','components':components,
+                     'account_status':'suspended' if is_suspended(person) else 'active','decision':decision_for(decisions.get(person.id)),'components':components,
                      'evidence':{'ats_job':ats[person.id][2] if person.id in ats else None,'tests':tests.get(person.id,0),
                                  'aptitude_tests':len(aptitude.get(person.id,[])),'coding_tests':len(coding.get(person.id,[])),
                                  'interviews':len(interviews.get(person.id,[]))},
@@ -860,7 +902,7 @@ def candidate_ranking(db:Session=Depends(get_db),u:User=Depends(require_admin),j
             'filters':{'department':(department or '').strip() or None,'batch':(batch or '').strip() or None,'complete_only':complete_only},
             'total':len(ranked),'limit':limit,'rows':ranked[:limit],'groups':svc.group_averages(ranked),
             'options':{'departments':departments,'batches':batches},
-            'note':'Scores combine results already stored in HireX using the weights you chose. Practice tests and practice interviews are not used. Use the ranking to decide whom to review first, not as a hiring decision.'}
+            'note':'Scores combine results already stored in HireX using the weights you chose. Candidates with more of the weighted results are listed first, then by score. Practice tests and practice interviews are not used. Use the ranking to decide whom to review first, not as a hiring decision.'}
 
 @app.get('/api/admin/analytics')
 def analytics(db:Session=Depends(get_db),u:User=Depends(require_admin),department:str|None=None,register_number:str|None=None,search:str|None=None,job_id:int|None=None,status:str|None=None,min_score:float|None=Query(default=None,ge=0,le=100),max_score:float|None=Query(default=None,ge=0,le=100),date_from:date|None=None,date_to:date|None=None):
@@ -896,9 +938,9 @@ def analytics(db:Session=Depends(get_db),u:User=Depends(require_admin),departmen
     else:
         users=db.query(User).filter(User.role=='student')
         if department: users=users.filter(func.lower(User.department)==department.lower())
-        if register_number: users=users.filter(func.lower(User.register_number).contains(register_number.lower()))
+        if register_number: users=users.filter(func.lower(User.register_number).contains(register_number.lower(),autoescape=True))
         if search:
-            term=f'%{search.strip().lower()}%'; users=users.filter(or_(func.lower(User.name).like(term),func.lower(User.email).like(term),func.lower(func.coalesce(User.register_number,'')).like(term),func.lower(func.coalesce(User.department,'')).like(term)))
+            term=like_term(search); users=users.filter(or_(func.lower(User.name).like(term,escape='\\'),func.lower(User.email).like(term,escape='\\'),func.lower(func.coalesce(User.register_number,'')).like(term,escape='\\'),func.lower(func.coalesce(User.department,'')).like(term,escape='\\')))
         candidate_count=users.count()
     return {'candidates':candidate_count,'total_resumes_screened':len(screened),'stale_analyses':len(stale_results),'qualified':qualified,'not_qualified':len(screened)-qualified,'average_score':round(sum(scores)/len(scores),1) if scores else None,'highest_score':max(scores) if scores else None,'active_job_roles':active_jobs.count(),'score_distribution':distribution,'qualification':{'qualified':qualified,'not_qualified':len(screened)-qualified},'department_analysis':department_analysis,'by_job':by_job,'component_performance':components,'trend':trend,'applications':len(records),'students':candidate_count,'jobs':active_jobs.count(),'screened':len(screened),'rejected':len(screened)-qualified,'filter_options':{'departments':[x[0] for x in db.query(User.department).filter(User.role=='student',User.department.is_not(None)).distinct().order_by(User.department).all()],'jobs':[{'id':j.id,'title':j.title if j.active else f'{j.title} (closed)'} for j in db.query(Job).filter(or_(Job.active.is_(True),Job.id.in_(db.query(Application.job_id)))).order_by(Job.title).all() if (j.title or '').strip()]}}
 def report_data(aid,db,u):

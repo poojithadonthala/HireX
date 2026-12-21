@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, CalendarDays, CheckCheck, ExternalLink, Video, X } from 'lucide-react'
+import { shownError } from './apiClient'
 
 // Recruiter decisions, live HR interview invitations, application details and the notification inbox.
 
@@ -38,13 +39,13 @@ export function DecisionBadge({ app, placeholder = false }) {
 }
 
 /** The live HR interview invitation as the candidate (or recruiter) sees it. */
-export function HrInterviewCard({ invite }) {
+export function HrInterviewCard({ invite, title = 'Live HR interview' }) {
   if (!invite) return null
   const ended = new Date(invite.ends_at).getTime() < Date.now()
   return <div className={`hx-hr-card${invite.cancelled ? ' is-cancelled' : ''}`}>
     <div className="hx-hr-card-head">
       <Video size={16} aria-hidden="true" />
-      <b>Live HR interview</b>
+      <b>{title}</b>
       {invite.cancelled ? <span className="badge red">Cancelled</span> : ended ? <span className="badge amber">Ended</span> : <span className="badge green">Scheduled</span>}
     </div>
     <p><CalendarDays size={14} aria-hidden="true" /> {formatRange(invite.starts_at, invite.ends_at)}</p>
@@ -85,7 +86,7 @@ export function ApplyDialog({ job, user, busy, error, onCancel, onSubmit }) {
       <label>Portfolio or GitHub link<input type="url" maxLength="500" pattern="https?://.+" title="Start the link with http:// or https://" placeholder="https://github.com/your-name" {...field('portfolio_url')} /></label>
       <label>Experience summary<textarea rows="4" maxLength="4000" placeholder="Projects, internships or work relevant to this role" {...field('experience_summary')} /></label>
       <label>Cover note<textarea rows="5" maxLength="5000" placeholder="Why you are interested in this role" {...field('cover_letter')} /></label>
-      {error && <p className="hx-inline-error" role="alert">{error}</p>}
+      {shownError(error) && <p className="hx-inline-error" role="alert">{error}</p>}
     </div>
     <div className="modal-actions">
       <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
@@ -145,7 +146,7 @@ export function ApplicationReviewDialog({ app, api, onClose, onUpdated }) {
     </div><button type="button" className="icon-button modal-close" aria-label="Close" onClick={onClose}><X size={18} /></button></div>
     <div className="modal-body hx-review">
       {notice && <p className="hx-inline-notice" role="status">{notice}</p>}
-      {error && <p className="hx-inline-error" role="alert">{error}</p>}
+      {shownError(error) && <p className="hx-inline-error" role="alert">{error}</p>}
 
       <section className="hx-review-section" aria-labelledby="review-details">
         <h3 id="review-details">Candidate details</h3>
@@ -175,7 +176,7 @@ export function ApplicationReviewDialog({ app, api, onClose, onUpdated }) {
 
       <section className="hx-review-section" aria-labelledby="review-hr">
         <h3 id="review-hr">Live HR interview</h3>
-        {app.hr_interview && <HrInterviewCard invite={app.hr_interview} />}
+        {app.hr_interview && <HrInterviewCard invite={app.hr_interview} title="Current invitation" />}
         {!app.closed && <form className="hx-hr-form" onSubmit={sendInvite}>
           <p className="muted">Create the meeting in Google Meet first, then paste its link here. HireX sends the invitation and shows the link to the candidate; it does not create the meeting.</p>
           <div className="hx-form-pair">

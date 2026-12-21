@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Ban, Filter, RotateCcw, ShieldCheck, Trophy } from 'lucide-react'
-import { apiFetch, describeApiError } from './apiClient'
+import { apiFetch, describeApiError, shownError } from './apiClient'
+
+const RANK_DECISIONS = { hired: ['Hired', 'green'], rejected: ['Not selected', 'gray'], shortlisted: ['Shortlisted', 'blue'] }
 
 // Recruiter tools: candidate ranking with adjustable weights, and suspending or reactivating student accounts.
 
@@ -124,7 +126,7 @@ export function CandidateRanking({ token, apiBase, onUnauthorized, jobs, onOpenC
       </div>
     </form>
 
-    {error && <p className="hx-alert is-error" role="alert">{error}</p>}
+    {shownError(error) && <p className="hx-alert is-error" role="alert">{error}</p>}
 
     {data && <section className="panel table-panel hx-ranking-results" aria-labelledby="hx-ranking-title">
       <div className="panel-head"><div>
@@ -140,7 +142,7 @@ export function CandidateRanking({ token, apiBase, onUnauthorized, jobs, onOpenC
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenCandidate?.(row.student_id) } }}
           aria-label={`Open candidate details for ${row.name}`}>
           <td><b className="hx-rank">{row.rank ?? '—'}</b></td>
-          <td><div className="hx-ranking-person"><b>{row.name}</b><small>{[row.register_number, row.department, row.batch].filter(Boolean).join(' · ') || 'No profile details'}</small>{row.account_status === 'suspended' && <span className="badge red">Suspended</span>}</div></td>
+          <td><div className="hx-ranking-person"><b>{row.name}</b><small>{[row.register_number, row.department, row.batch].filter(Boolean).join(' · ') || 'No profile details'}</small>{row.account_status === 'suspended' && <span className="badge red">Suspended</span>}{row.decision && <span className={`badge ${RANK_DECISIONS[row.decision]?.[1] || 'amber'}`}>{RANK_DECISIONS[row.decision]?.[0] || row.decision}</span>}</div></td>
           <td><div className="hx-ranking-score">{row.score === null ? <span className="muted">No scores</span> : <b>{value(row.score)}<small>/100</small></b>}
             <small className={row.coverage === row.weighted ? '' : 'is-partial'}>from {row.coverage} of {row.weighted} score{row.weighted === 1 ? '' : 's'}</small></div></td>
           {COMPONENTS.map(key => <td key={key} title={evidenceText(key, row.evidence)} className={row.components[key] === null ? 'hx-missing' : ''}>
@@ -206,14 +208,14 @@ export function AccountStatusCard({ token, apiBase, onUnauthorized, profile, onC
     {confirming && <form className="hx-tool-form hx-suspend-form" onSubmit={event => { event.preventDefault(); act('suspend') }}>
       <p>Suspending signs {profile.name} out straight away and blocks sign-in until a recruiter reactivates the account. Nothing is deleted.</p>
       <label>Reason (optional, shown to recruiters only)
-        <textarea rows={2} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} placeholder="For example, duplicate account" />
+        <textarea autoFocus rows={2} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} placeholder="For example, duplicate account" />
       </label>
       <div className="hx-tool-actions">
         <button type="submit" className="danger-button" disabled={busy}>{busy ? 'Suspending…' : 'Suspend account'}</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => { setConfirming(false); setReason('') }}>Cancel</button>
       </div>
     </form>}
-    {error && <p className="hx-alert is-error" role="alert">{error}</p>}
+    {shownError(error) && <p className="hx-alert is-error" role="alert">{error}</p>}
     {notice && <p className="hx-alert" role="status">{notice}</p>}
   </section>
 }

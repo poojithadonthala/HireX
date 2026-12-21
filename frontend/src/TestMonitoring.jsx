@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Camera, Maximize2, ShieldCheck } from 'lucide-react'
+import { describeMediaError } from './apiClient'
 
 // Test monitoring records neutral, checkable context for a recruiter to review: which event happened,
 // when, and for how long. It never changes a score, never ends a test, and infers nothing about intent,
@@ -182,7 +183,7 @@ export function TestMonitor({ attemptId, mode, request }) {
     } catch (error) {
       record('monitoring_unavailable')
       setCameraState('failed')
-      setCameraMessage(error?.name === 'NotAllowedError' ? 'Camera or microphone permission was not given.' : error?.message || 'The camera or microphone could not start.')
+      setCameraMessage(describeMediaError(error))
       return
     }
     if (stopped.current) { stream.getTracks().forEach(track => track.stop()); return }

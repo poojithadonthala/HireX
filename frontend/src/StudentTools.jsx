@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, FileSearch, Gauge, Mic, MicOff, RefreshCw, Target, Volume2 } from 'lucide-react'
-import { apiFetch, describeApiError } from './apiClient'
+import { apiFetch, describeApiError, JD_LIMIT_BYTES, RESUME_LIMIT_BYTES, fileProblem, shownError } from './apiClient'
 
 // Student self-service tools: placement readiness, resume vs any job description, and practice AI interviews.
 
@@ -56,7 +56,7 @@ export function ReadinessCard({ token, apiBase, onUnauthorized, onNavigate }) {
         {!data && !error && <p className="muted">Loading your results…</p>}
       </div>
     </div>
-    <Alert>{error && `Readiness is unavailable right now: ${error}`}</Alert>
+    <Alert>{shownError(error) && `Readiness is unavailable right now: ${error}`}</Alert>
     {data && <>
       <div className="hx-readiness-areas">
         {data.areas.map(area => <div key={area.key} className={area.value === null ? 'is-empty' : area.value >= data.strong_threshold ? 'is-strong' : 'is-weak'}>
@@ -108,6 +108,9 @@ export function JobMatch({ token, apiBase, onUnauthorized, applications, onPract
   async function submit(event) {
     event.preventDefault()
     if (!ready || busy) return
+    const problem = fileProblem(resumeChoice === 'upload' ? resumeFile : null, { types: ['.pdf', '.docx'], limit: RESUME_LIMIT_BYTES, label: 'Resume' })
+      || fileProblem(jdFile, { types: ['.pdf', '.docx', '.txt'], limit: JD_LIMIT_BYTES, label: 'Job description file' })
+    if (problem) { setError(problem); return }
     const body = new FormData()
     body.append('title', form.title.trim())
     if (jdFile) body.append('jd_file', jdFile)
@@ -180,7 +183,7 @@ export function JobMatch({ token, apiBase, onUnauthorized, applications, onPract
         {!ready && !busy && <small className="muted">Add a job title, a job description and a resume to compare.</small>}
       </div>
     </form>
-    <Alert>{error}</Alert>
+    <Alert>{shownError(error)}</Alert>
     {result && <div className="hx-match-result" aria-live="polite">
       <div className="hx-match-score">
         <strong>{result.score}<small>/100</small></strong>
@@ -356,6 +359,8 @@ export function PracticeInterviews({ token, apiBase, onUnauthorized, application
     if (saved) {
       setFeedback(saved)
       setPractice(current => ({ ...current, answered: saved.answered }))
+      // Keep the "Your practice sessions" list in step with the open session.
+      setOverview(current => current ? { ...current, interviews: (current.interviews || []).map(row => row.id === practice.id ? { ...row, answered: saved.answered } : row) } : current)
     }
   }
 
@@ -407,7 +412,7 @@ export function PracticeInterviews({ token, apiBase, onUnauthorized, application
       </div>
       <span className="hx-tool-icon"><Target size={22} aria-hidden="true" /></span>
     </div>
-    <Alert>{error}</Alert>
+    <Alert>{shownError(error)}</Alert>
     {overview && !overview.ai_ready && <Alert tone="info">Practice interviews need the AI provider, which is not set up on this server yet. Ask your administrator to configure it.</Alert>}
 
     {practice?.status === 'completed' && <PracticeReport practice={practice} onClose={() => setPractice(null)} />}
