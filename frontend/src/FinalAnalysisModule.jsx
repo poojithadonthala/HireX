@@ -1,7 +1,9 @@
 import React,{useCallback,useEffect,useMemo,useState}from'react';
 import{ArrowLeft,ChevronRight,ClipboardCheck,FileSearch,RefreshCw,Search,Users,Video}from'lucide-react';
 import GlowLoader from './GlowLoader';
-import{apiFetch,describeApiError,isAnalysisStale,shownError}from'./apiClient';
+import{apiFetch,isAnalysisStale,readJson,shownError}from'./apiClient';
+import{LoadProblem}from'./ErrorPage';
+import useRetryWhenBack from'./useRetryWhenBack';
 import{assessmentOutcomes,attemptPercent,barFill,componentLabel,qualificationTone,scoreBands,sentenceCase,sharePercent}from'./analysisData';
 
 function FinalAvatar({src,name,apiBase,token,onUnauthorized}){const[url,setUrl]=useState('');useEffect(()=>{let active=true;let objectUrl='';if(src)apiFetch({base:apiBase,path:src,token,onUnauthorized}).then(response=>response.ok?response.blob():Promise.reject()).then(blob=>{if(active){objectUrl=URL.createObjectURL(blob);setUrl(objectUrl)}}).catch(()=>setUrl(''));return()=>{active=false;if(objectUrl)URL.revokeObjectURL(objectUrl)}},[src,apiBase,token,onUnauthorized]);return <span className="avatar final-avatar">{url?<img src={url} alt={`${name} profile`}/>:name?.[0]?.toUpperCase()||'?'}</span>}
@@ -54,16 +56,21 @@ function AttemptRow({row,showTime=false}){const percent=attemptPercent(row);cons
 const interviewTone=status=>status==='completed'?'green':status==='cancelled'?'amber':'blue';
 function InterviewSummary({row}){return <><span><b>{row.job_title}</b><small>{row.interview_type==='hr'?'HR':sentenceCase(row.interview_type)} · {new Date(row.scheduled_at).toLocaleString()}</small></span><span className={`badge ${interviewTone(row.status)}`}>{sentenceCase(row.status)}</span></>}
 
-function FinalAnalysisContent({token,user,apiBase='',onUnauthorized}){
+// What each request in load() brings, in the same order, for the message when one fails.
+const ADMIN_SOURCES=['ATS results','student list','assessment results','interview summary','interviews'];
+const STUDENT_SOURCES=['ATS results','assessment results','interviews'];
+
+export default function FinalAnalysisModule({token,user,apiBase='',onUnauthorized}){
  const[busy,setBusy]=useState(true),[error,setError]=useState(''),[summary,setSummary]=useState(null),[attempts,setAttempts]=useState([]),[interviewStats,setInterviewStats]=useState(null),[interviews,setInterviews]=useState([]),[applications,setApplications]=useState([]),[mine,setMine]=useState({available:[],attempts:[]}),[module,setModule]=useState('ATS'),[query,setQuery]=useState(''),[candidate,setCandidate]=useState(null),[candidateDetail,setCandidateDetail]=useState(null),[pageOffset,setPageOffset]=useState(0),[selectedApplication,setSelectedApplication]=useState(null),[atsReport,setAtsReport]=useState(null),[selectedInterview,setSelectedInterview]=useState(null),[videoUrl,setVideoUrl]=useState('');
  const admin=user?.role==='admin';
- const request=useCallback(async(path)=>{const response=await apiFetch({base:apiBase,path,token,onUnauthorized});const data=await response.json().catch(()=>({detail:response.statusText}));if(!response.ok)throw new Error(describeApiError(data.detail,`Request failed (${response.status}).`));return data},[apiBase,token,onUnauthorized]);
+ const request=useCallback(async(path)=>{return readJson(await apiFetch({base:apiBase,path,token,onUnauthorized}),{signedIn:true})},[apiBase,token,onUnauthorized]);
+ const[failed,setFailed]=useState([]);
  const load=useCallback(async()=>{
   setBusy(true);setError('');
   const paths=admin?['/api/admin/analytics',`/api/admin/candidates?limit=100&offset=${pageOffset}`,'/api/assessments/admin/attempts','/api/interviews/analytics','/api/interviews']:['/api/applications/my','/api/assessments/mine','/api/interviews'];
   const results=await Promise.allSettled(paths.map(path=>request(path)));
   const valueAt=index=>results[index]?.status==='fulfilled'?results[index].value:null;
-  const failures=results.map((result,index)=>result.status==='rejected'?`${paths[index].split('?')[0]}: ${result.reason?.message||'Request failed'}`:null).filter(Boolean);
+  const sources=admin?ADMIN_SOURCES:STUDENT_SOURCES;const rejected=results.flatMap((result,index)=>result.status==='rejected'?[{source:sources[index],reason:result.reason}]:[]);setFailed(rejected.map(item=>item.source));
   if(admin){
    const ats=valueAt(0)||{};const people=valueAt(1)||{items:[],total:0};
    setSummary({ats,people:{items:Array.isArray(people.items)?people.items:[],total:Number(people.total)||0}});
@@ -74,10 +81,14 @@ function FinalAnalysisContent({token,user,apiBase='',onUnauthorized}){
    const assessments=valueAt(1);setMine(assessments&&typeof assessments==='object'?assessments:{available:[],attempts:[]});
    const sessions=valueAt(2);setInterviews(Array.isArray(sessions)?sessions:Array.isArray(sessions?.items)?sessions.items:[]);
   }
-  if(failures.length)setError(`Some analysis data could not be loaded. Available modules remain visible. ${failures.join(' · ')}`);
+  const explained=rejected.filter(item=>!item.reason?.unreachable);
+  if(explained.length)setError(`These could not be loaded: ${explained.map(item=>item.source).join(', ')}. Everything else is shown.`);
   setBusy(false);
  },[admin,pageOffset,request]);
  useEffect(()=>{load()},[load]);
+ useRetryWhenBack(failed.length>0,load);
+ // An empty list is only called empty once its own request has succeeded.
+ const whenEmpty=(source,message)=>busy?null:failed.includes(source)?<LoadProblem title={`We couldn't load the ${source}`} onRetry={load}/>:message;
  useEffect(()=>()=>{if(videoUrl)URL.revokeObjectURL(videoUrl)},[videoUrl]);
  const visiblePeople=useMemo(()=>{const rows=Array.isArray(summary?.people?.items)?summary.people.items:[];const term=query.trim().toLowerCase();return rows.filter(row=>row&&(!term||`${row.student_name||''} ${row.student_email||''} ${row.register_number||''} ${row.department||''}`.toLowerCase().includes(term)))},[summary,query]);
  const completedAttempts=attempts.filter(row=>row.status==='submitted'||row.status==='pending_review');
@@ -97,7 +108,7 @@ function FinalAnalysisContent({token,user,apiBase='',onUnauthorized}){
 
  const sessions=interviewStats?.sessions||{};
  const selectedJob=candidateDetail?.applications?.find(row=>row.id===selectedApplication)?.job_title;
- const errorBox=shownError(error)&&<div className="error" role="alert">{error}</div>;
+ const errorBox=shownError(error)&&<div className="error hx-error-row" role="alert"><span>{error}</span>{failed.length>0&&<button type="button" className="retry-button" disabled={busy} onClick={load}>Try again</button>}</div>;
 
  if(!admin)return <div className="final-analysis-page">
   <header className="page-title"><div><p className="eyebrow">FINAL ANALYSIS</p><h1>My results</h1><p className="muted">Review your saved ATS, assessment, and interview results in one place.</p></div><button className="secondary" onClick={load}><RefreshCw size={15}/> Refresh</button></header>
@@ -110,15 +121,15 @@ function FinalAnalysisContent({token,user,apiBase='',onUnauthorized}){
   <ModuleTabs module={module} onChange={setModule}/>
   <section className="panel final-analysis-card">{module==='ATS'?<>
    <h2>Resume analysis</h2>
-   {studentAverages.length?studentAverages.map(row=>{const stale=isAnalysisStale(row)||row.qualification_status==='STALE';return <button className="final-result-row" key={row.id} onClick={()=>chooseApplication(row.id)}><span><b>{row.job_title}</b><small>{row.assessment_at?new Date(row.assessment_at).toLocaleDateString():'Saved result'}</small></span><strong>{isAnalysisStale(row)?'—':row.score??'—'}{!isAnalysisStale(row)&&row.score!=null&&<small>/100</small>}</strong><span className={`badge ${stale?'amber':qualificationTone(row.qualification_status)}`}>{stale?'Reanalysis required':sentenceCase(row.qualification_status)}</span></button>}):<p className="muted">Your ATS results will appear here after resume analysis.</p>}
+   {studentAverages.length?studentAverages.map(row=>{const stale=isAnalysisStale(row)||row.qualification_status==='STALE';return <button className="final-result-row" key={row.id} onClick={()=>chooseApplication(row.id)}><span><b>{row.job_title}</b><small>{row.assessment_at?new Date(row.assessment_at).toLocaleDateString():'Saved result'}</small></span><strong>{isAnalysisStale(row)?'—':row.score??'—'}{!isAnalysisStale(row)&&row.score!=null&&<small>/100</small>}</strong><span className={`badge ${stale?'amber':qualificationTone(row.qualification_status)}`}>{stale?'Reanalysis required':sentenceCase(row.qualification_status)}</span></button>}):whenEmpty('ATS results',<p className="muted">Your ATS results will appear here after resume analysis.</p>)}
    {isAnalysisStale(atsReport)&&<div className="notice warning stale-analysis-notice" role="alert">This stored ATS result is historical because the resume or job criteria changed. Run an updated analysis before using it for review.</div>}
    {atsReport&&<div className="final-ats-detail"><ScoreSummary report={atsReport} title={atsReport.job_title||applications.find(row=>row.id===selectedApplication)?.job_title||'Selected application'}/><ComponentBars scores={atsReport.scores}/></div>}
   </>:module==='Assessments'?<>
    <h2>Assessment results</h2>
-   {ownTests.length?ownTests.filter(row=>!row.is_practice).map(row=><AttemptRow row={row} key={row.attempt_id}/>):<p className="muted">Completed assessment results will appear here.</p>}
+   {ownTests.length?ownTests.filter(row=>!row.is_practice).map(row=><AttemptRow row={row} key={row.attempt_id}/>):whenEmpty('assessment results',<p className="muted">Completed assessment results will appear here.</p>)}
   </>:<>
    <h2>AI interview sessions</h2>
-   {interviews.length?interviews.map(row=><article className="final-result-row" key={row.id}><InterviewSummary row={row}/></article>):<p className="muted">Your scheduled and completed interviews will appear here.</p>}
+   {interviews.length?interviews.map(row=><article className="final-result-row" key={row.id}><InterviewSummary row={row}/></article>):whenEmpty('interviews',<p className="muted">Your scheduled and completed interviews will appear here.</p>)}
   </>}</section>
   {busy&&<p className="muted final-loading" role="status"><GlowLoader/>Loading your results…</p>}
  </div>;
@@ -185,21 +196,10 @@ function FinalAnalysisContent({token,user,apiBase='',onUnauthorized}){
    <section className="panel final-candidate-panel">
     <div className="final-card-head"><div><h2>Student analysis</h2><p className="muted">Select a student to open module-wise results and recruiter review.</p></div><label className="final-search"><Search size={15} aria-hidden="true"/><input aria-label="Search students" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Name, register number, or department"/></label></div>
     {visiblePeople.length>0&&<div className="final-candidate-list"><div className="final-candidate-head" aria-hidden="true"><span>Student</span><span>Department</span><span>Job role</span><span>ATS score</span><span>Result</span></div>{visiblePeople.map(row=>{const stale=row.analysis_stale||row.qualification_status==='STALE';return <button key={row.student_id} className="final-candidate-row" onClick={()=>openCandidate(row)}><span className="final-person"><span className="avatar" aria-hidden="true">{row.student_name?.[0]}</span><span><b>{row.student_name}</b><small>{row.register_number||row.student_email}</small></span></span><span>{row.department||'—'}</span><span>{row.job_title}</span><span className="final-row-score">{row.score==null?<em>Not scored</em>:<><strong>{row.score}</strong><span className="final-meter" aria-hidden="true"><i style={{width:`${barFill(row.score,100)}%`}}/></span></>}</span><span><span className={`badge ${stale?'amber':qualificationTone(row.qualification_status)}`}>{stale?'Reanalysis required':sentenceCase(row.qualification_status)||'Pending'}</span></span><ChevronRight size={16} aria-hidden="true"/></button>})}</div>}
-    {visiblePeople.length===0&&<p className="muted final-empty">{query.trim()?'No students match that search.':'No students have registered yet.'}</p>}
+    {visiblePeople.length===0&&whenEmpty('student list',<p className="muted final-empty">{query.trim()?'No students match that search.':'No students have registered yet.'}</p>)}
     {(summary?.people?.total||0)>100&&<div className="pagination"><button className="secondary" disabled={!pageOffset} onClick={()=>setPageOffset(Math.max(0,pageOffset-100))}>Previous 100</button><span>{pageOffset+1}–{Math.min(pageOffset+100,summary.people.total)} of {summary.people.total}</span><button className="secondary" disabled={pageOffset+100>=summary.people.total} onClick={()=>setPageOffset(pageOffset+100)}>Next 100</button></div>}
    </section>
   </>}
   {busy&&<p className="muted final-loading" role="status"><GlowLoader/>Loading module analysis…</p>}
  </div>;
 }
-
-class FinalAnalysisModule extends React.Component {
- state = { error: null };
- static getDerivedStateFromError(error) { return { error }; }
- render() {
-  if (this.state.error) return <section className="panel final-analysis-error" role="alert"><h1>Final analysis could not load</h1><p className="muted">{this.state.error.message||'The analysis view encountered an unexpected rendering error.'}</p><button className="secondary" onClick={() => window.location.reload()}>Refresh page</button></section>;
-  return <FinalAnalysisContent {...this.props} />;
- }
-}
-
-export default FinalAnalysisModule;

@@ -36,7 +36,7 @@ Older module rules still contain hard-coded colors and later overrides, so actua
 
 ## Pages and workflows
 
-The UI uses `page` state in `App.jsx`; no router library is declared or used. `src/routes.js` maps each page to a hash address (for example `#/job-roles`, `#/students/12`) so browser Back/Forward, refresh and bookmarks work; an address a role cannot open is ignored.
+The UI uses `page` state in `App.jsx`; no router library is declared or used. `src/routes.js` maps each page to a hash address (for example `#/job-roles`, `#/students/12`) so browser Back/Forward, refresh and bookmarks work. `readAddress` in the same file decides what an address asks for: an unknown path or hash shows the 404 page, a page that belongs to the other role shows the 403 page, and a known page while signed out shows sign-in and opens afterwards.
 
 | Page / role | Purpose, components and main actions | API dependencies and states | Responsive/UX notes and status |
 |---|---|---|---|
@@ -55,7 +55,9 @@ The UI uses `page` state in `App.jsx`; no router library is declared or used. `s
 
 ## Forms, loading, empty and error states
 
-Visible forms generally have labels and validation attributes. Backend Pydantic validation is authoritative. Root API helper parses `detail`, removes invalid token on 401 and shows retry for ATS. Assessments and interviews have local error/notice states; assessment has empty catalog/results messages. A complete skeleton strategy is not present in all pages. No global toast service was found; success notice auto-dismiss is implemented at root (4.2 seconds) and error notice is manually dismissible. Do not assume every endpoint failure has retry affordance.
+`ErrorPage.jsx` draws every problem that stops a whole page (400, 403, 404, 408, 429, 500, 502, 503, no connection, offline, maintenance and a rendering crash); the words are in `errors.js`. Inside the app the sidebar and header stay; without them it shows the HireX brand and footer. A button appears only when it does something: Try again only for problems that can pass. 401 has no page of its own: the session is cleared and sign-in explains why. A list uses `ListGate.jsx`, so "nothing here yet" appears only after its data has loaded, with Loading or a Try again message before that. `useRetryWhenBack.js` reloads failed sections when the server answers again, and `ErrorBoundary.jsx` keeps the sidebar usable when one page crashes. Technical details are shown in development builds only.
+
+Visible forms generally have labels and validation attributes. Backend Pydantic validation is authoritative. Root API helper parses `detail`, removes invalid token on 401 and shows retry for ATS. Assessments and interviews have local error/notice states; assessment has empty catalog/results messages. A complete skeleton strategy is not present in all pages. No global toast service was found; success notice auto-dismiss is implemented at root (4.2 seconds) and error notice is manually dismissible. Failed page and list loads offer Try again; a failed action (saving, uploading) shows its message and leaves the form as it was.
 
 ## Charts and reports
 

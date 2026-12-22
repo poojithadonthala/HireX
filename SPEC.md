@@ -101,7 +101,7 @@ Core entities: User; Job; Application (student + job); Resume (application, uniq
 2. Student applies to active role, uploads PDF/DOCX, then initiates ATS analysis. Analysis can be rerun and is saved per application.
 3. Student browses available and assigned assessments; answers save through API and results appear after submit/release/manual grade.
 4. Admin schedules an interview; student joins during time window and consents to video recording; each submitted answer persists before AI evaluation; recruiter reviews later.
-5. Errors are returned as FastAPI `detail` and shown by frontend error notices. Loading and empty states exist on many pages, but no blanket guarantee has been browser-tested.
+5. Errors are returned as FastAPI `detail`. A problem that stops a whole page opens a shared error page (`UI_SPEC.md`, error states); a smaller one is shown as a notice or inside the list that failed, with Try again.
 
 ## 12. Planned / not implemented and unknowns
 

@@ -1,6 +1,8 @@
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import StreamingResponse, FileResponse, RedirectResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +27,7 @@ from .database import get_db, User, Job, Application, Resume, ATSResult, Passwor
 from .auth import hash_password, verify_password, token_for, current_user, require_admin, is_suspended, SUSPENDED_MESSAGE
 from .auth_protection import auth_rate_limit
 from .config import validate_runtime_config
+from .error_handling import ErrorResponses, maintenance_enabled
 from .services.scoring import analyze
 from .services.documents import extract_document_text
 from .assessment_api import router as assessment_router
@@ -42,7 +45,8 @@ RUNTIME_ENV=validate_runtime_config()
 app=FastAPI(title='HireX ATS API', version='1.0.0', docs_url=None if RUNTIME_ENV=='production' else '/docs', redoc_url=None if RUNTIME_ENV=='production' else '/redoc', openapi_url=None if RUNTIME_ENV=='production' else '/openapi.json')
 default_cors_origins=['http://localhost:5173','http://127.0.0.1:5173','http://localhost:5174','http://127.0.0.1:5174']
 cors_origins=[origin.strip().rstrip('/') for origin in os.getenv('HIREX_CORS_ORIGINS', ','.join(default_cors_origins)).split(',') if origin.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_credentials=False, allow_methods=['*'], allow_headers=['*'])
+app.add_middleware(ErrorResponses)  # added before CORS so the CORS headers also reach error answers
+app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_credentials=False, allow_methods=['*'], allow_headers=['*'], expose_headers=['Retry-After'])
 app.include_router(assessment_router)
 app.include_router(interview_router)
 app.include_router(notifications_router)
@@ -160,7 +164,7 @@ def _app_core_json(a):
     return {'id':a.id,'student_id':a.student_id,'student_name':a.student.name,'student_email':a.student.email,'department':a.student.department,'register_number':a.student.register_number,'photo_url':'/api/profile/photo' if a.student.profile_photo else None,'job_id':a.job_id,'job_title':a.job.title,'analysis_job_title':(details or {}).get('job_context',{}).get('title',a.job.title),'status':'Reanalysis Required' if stale else a.status,'current_stage':'ATS Reanalysis Required' if stale else _display_stage(a),'created_at':_utc_iso(a.created_at),'score':None if stale else (a.result.overall_score if a.result else None),'historical_score':a.result.overall_score if stale else None,'qualification_status':'STALE' if stale else (a.result.qualification_status if a.result else 'Pending'),'analysis_stale':stale,'has_resume':bool(a.resume),'assessment_at':_utc_iso(a.result.created_at) if a.result else None}
 @app.get('/api/health')
 @app.get('/health')
-def health(): return {'status':'ok'}
+def health(): return {'status':'maintenance' if maintenance_enabled() else 'ok'}
 @app.post('/api/auth/register', dependencies=[Depends(auth_rate_limit('register',ip_limit=5,window_seconds=3600))])
 def register(data:Registration,db:Session=Depends(get_db)):
     email=str(data.email).strip().casefold()
@@ -349,6 +353,22 @@ def google_frontend_url():
     if not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::\d+)?|http://(?:localhost|127\.0\.0\.1)(?::\d+)?',frontend):
         raise HTTPException(503,'The HireX frontend URL is not configured safely.')
     return frontend
+
+GOOGLE_CALLBACK_PATH='/api/auth/google/callback'
+def _google_error_redirect(request,status):
+    """Google sends the browser itself to the callback, so a failure there returns to the sign-in page.
+    Only the status code travels in the address; the page has its own wording for each one."""
+    if request.url.path!=GOOGLE_CALLBACK_PATH or 'text/html' not in request.headers.get('accept',''): return None
+    try: return RedirectResponse(google_frontend_url()+f'/#google_error={status}',status_code=303)
+    except HTTPException: return None
+
+@app.exception_handler(HTTPException)
+async def http_error(request:Request,exc:HTTPException):
+    return _google_error_redirect(request,exc.status_code) or await http_exception_handler(request,exc)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request:Request,exc:RequestValidationError):
+    return _google_error_redirect(request,400) or await request_validation_exception_handler(request,exc)
 
 def oauth_digest(value):
     return hmac.new(os.getenv('HIREX_SECRET','').encode(),value.encode(),hashlib.sha256).hexdigest()

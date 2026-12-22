@@ -1,17 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, FileSearch, Gauge, Mic, MicOff, RefreshCw, Target, Volume2 } from 'lucide-react'
-import { apiFetch, describeApiError, JD_LIMIT_BYTES, RESUME_LIMIT_BYTES, fileProblem, shownError } from './apiClient'
+import { apiFetch, JD_LIMIT_BYTES, RESUME_LIMIT_BYTES, fileProblem, readJson, shownError } from './apiClient'
+import useRetryWhenBack from './useRetryWhenBack'
 
 // Student self-service tools: placement readiness, resume vs any job description, and practice AI interviews.
 
 function useStudentToolsApi({ apiBase, token, onUnauthorized }) {
   return useCallback(async (path, options = {}) => {
     const response = await apiFetch({ base: apiBase, path: `/api/student-tools${path}`, token, options, onUnauthorized })
-    const payload = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      throw new Error(describeApiError(payload.detail, `Request failed (${response.status}).`))
-    }
-    return payload
+    return readJson(response, { signedIn: true })
   }, [apiBase, token, onUnauthorized])
 }
 
@@ -41,11 +38,12 @@ export function ReadinessCard({ token, apiBase, onUnauthorized, onNavigate }) {
   const request = useStudentToolsApi({ apiBase, token, onUnauthorized })
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  useEffect(() => {
-    let alive = true
-    request('/readiness').then(result => { if (alive) setData(result) }).catch(err => { if (alive) setError(err.message) })
-    return () => { alive = false }
+  const load = useCallback(() => {
+    setError('')
+    return request('/readiness').then(setData).catch(err => setError(err.message))
   }, [request])
+  useEffect(() => { load() }, [load])
+  useRetryWhenBack(!data && Boolean(error), load)
   return <section className="panel hx-readiness" aria-labelledby="hx-readiness-title">
     <div className="hx-readiness-head">
       <span className="hx-tool-icon"><Gauge size={22} aria-hidden="true" /></span>
@@ -53,10 +51,10 @@ export function ReadinessCard({ token, apiBase, onUnauthorized, onNavigate }) {
         <p className="eyebrow">PLACEMENT READINESS</p>
         <h2 id="hx-readiness-title">{data ? (data.score === null ? 'Not enough results yet' : `${data.score}/100 estimated readiness`) : 'Placement readiness'}</h2>
         {data && <p className="muted">Based on {data.coverage} of 3 areas with results. {data.note}</p>}
-        {!data && !error && <p className="muted">Loading your results…</p>}
+        {!data && !error && <p className="muted" role="status">Loading your results…</p>}
+        {!data && error && <p className="muted" role="alert">Your readiness could not be loaded. <button type="button" className="text-button" onClick={load}>Try again</button></p>}
       </div>
     </div>
-    <Alert>{shownError(error) && `Readiness is unavailable right now: ${error}`}</Alert>
     {data && <>
       <div className="hx-readiness-areas">
         {data.areas.map(area => <div key={area.key} className={area.value === null ? 'is-empty' : area.value >= data.strong_threshold ? 'is-strong' : 'is-weak'}>
@@ -336,6 +334,7 @@ export function PracticeInterviews({ token, apiBase, onUnauthorized, application
 
   const load = useCallback(() => request('/practice-interviews').then(setOverview).catch(err => setError(err.message)), [request])
   useEffect(() => { load() }, [load])
+  useRetryWhenBack(!overview && Boolean(error), () => { setError(''); load() })
   useEffect(() => () => { recognition.current?.stop(); if (canSpeak) window.speechSynthesis.cancel() }, [canSpeak])
   useEffect(() => {
     if (!seed) return

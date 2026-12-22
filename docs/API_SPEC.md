@@ -10,19 +10,21 @@
 - **Admin** means `require_admin`, which checks `user.role == "admin"`.
 - Public signup creates `student`. Admin provisioning is an out-of-band shell command.
 - Most resource ownership failures are 403; missing resources 404. Exact additional status codes are summarized where verified.
+- Every error is JSON with a `detail` message. 422 `detail` is a list of field problems. 429 and busy or maintenance 503 answers carry `Retry-After` in seconds. An unexpected failure is a 500 with a general message; its cause is only in the server log.
+- While `HIREX_MAINTENANCE` is on, every `/api/` route except `/api/health` answers 503 with `{"detail": …, "code": "maintenance"}`.
 - No route declares an explicit response model; responses below describe handler return shapes verified in source, not generated schema guarantees.
 
 ## Core API routes (`main.py`)
 
 | Method and route | Access | Request | Success response / behavior |
 |---|---|---|---|
-| `GET /api/health` | Public | None | `{"status":"ok"}` |
+| `GET /api/health` | Public | None | `{"status":"ok"}`, or `{"status":"maintenance"}` during maintenance |
 | `POST /api/auth/register` | Public | JSON `Registration`: name (2–120), `EmailStr`, password (8–128, at least one letter and one number), department and register_number required; optional profile fields (date_of_birth: in the past, age 16–100; academic_year `YYYY-YYYY`, end after start, at most 6 years, start ≥ 1950, end ≤ current year + 10; additional_email must differ from the login email) | Creates a pending Student and emails a six-digit verification code; returns generic message/email/verification_required, no session. Requires SMTP config; duplicate 409; validation 422 |
 | `POST /api/auth/login` | Public | JSON `{email: EmailStr, password: string}` | token and user only for verified account; invalid credentials 401; valid unverified account 403 |
 | `POST /api/auth/verify-email` | Public | `{email,otp: six digits}` | Verifies once and returns HireX session; invalid/expired/exhausted code 400. Ten-minute expiry, five-attempt cap |
 | `POST /api/auth/verify-email/resend` | Public | `{email: EmailStr}` | Generic message; 60-second per-email cooldown; SMTP config required |
 | `GET /api/auth/google/start` | Public | None | Redirects to Google authorization; requires client id/secret, exact callback URI, configured frontend URL; state cookie is HttpOnly/SameSite=Lax |
-| `GET /api/auth/google/callback` | Public | Google `code`, `state` query | Exchanges code server-side, validates ID token, links existing verified email, redirects with short-lived handoff code in URL fragment |
+| `GET /api/auth/google/callback` | Public | Google `code`, `state` query | Exchanges code server-side, validates ID token, links existing verified email, redirects with short-lived handoff code in URL fragment. When it fails in a browser it redirects to the frontend with `#google_error=<status>`; other clients get the JSON error |
 | `POST /api/auth/google/exchange` | Public | `{code: one-time handoff}` | Consumes handoff once and returns HireX session; invalid/expired code 400 |
 | `GET /api/auth/me` | Signed-in | None | Private profile JSON |
 | `GET /api/profile` | Signed-in | None | Private profile JSON |

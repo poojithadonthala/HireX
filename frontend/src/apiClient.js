@@ -5,16 +5,36 @@ export function buildApiUrl(base, path) {
 }
 
 export const SERVER_UNREACHABLE = 'HireX cannot reach its server right now. Check your internet connection, then try again in a moment.'
+export const OFFLINE = "You're offline. Reconnect to the internet to keep working; this page will catch up by itself."
+export const SESSION_EXPIRED = 'Your session has expired. Sign in again to continue.'
+
+// Reads give up after 30 seconds. Writes wait longer because some of them call the AI provider or the code runner,
+// and file uploads have no limit: a large recording on a slow connection can take many minutes.
+const READ_TIMEOUT_MS = 30_000
+const WRITE_TIMEOUT_MS = 120_000
 
 // One app-wide "server unreachable" banner (see App.jsx) replaces the same message repeated in every section.
 let serverReachable = true
 function reportConnection(reachable) {
-  if (reachable === serverReachable) return
+  if (reachable !== serverReachable) announceConnection(reachable)
+}
+/** Tells every section that failed to load that the server answers again (useRetryWhenBack.js listens). */
+export const announceServerBack = () => announceConnection(true)
+function announceConnection(reachable) {
   serverReachable = reachable
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
     window.dispatchEvent(new CustomEvent('hirex:connection', { detail: { reachable } }))
   }
 }
+
+function unreachable(status) {
+  const error = new Error(SERVER_UNREACHABLE)
+  error.unreachable = true
+  if (status) error.status = status
+  return error
+}
+
+const isJson = response => Boolean(response.headers?.get?.('content-type')?.includes('json'))
 
 /** The message a section should show for an error: '' for "server unreachable", which the app-wide banner covers. */
 export const shownError = message => (message === SERVER_UNREACHABLE ? '' : message)
@@ -30,7 +50,7 @@ export function pageMessageStep({ owner, page, message, previousMessage }) {
   return { owner, clear: Boolean(message) && owner !== page }
 }
 
-export async function apiFetch({ base = '', path, token, options = {}, onUnauthorized, fetchImpl = globalThis.fetch }) {
+export async function apiFetch({ base = '', path, token, options = {}, onUnauthorized, fetchImpl = globalThis.fetch, timeoutMs }) {
   const headers = { ...(options.headers || {}) }
   const hasFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
   if (options.body && !hasFormData && !headers['Content-Type'] && !headers['content-type']) {
@@ -38,21 +58,89 @@ export async function apiFetch({ base = '', path, token, options = {}, onUnautho
   }
   if (token) headers.Authorization = `Bearer ${token}`
 
+  const reading = !options.method || options.method.toUpperCase() === 'GET'
+  const limit = timeoutMs ?? (hasFormData ? 0 : reading ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS)
+  const controller = limit && !options.signal ? new AbortController() : null
+  let timedOut = false
+  const timer = controller && setTimeout(() => { timedOut = true; controller.abort() }, limit)
+
   let response
   try {
-    response = await fetchImpl(buildApiUrl(base, path), { ...options, headers })
+    response = await fetchImpl(buildApiUrl(base, path), { ...options, headers, ...(controller ? { signal: controller.signal } : {}) })
   } catch {
+    if (timedOut) {
+      const error = new Error(reading
+        ? 'The server took too long to answer. Please try again.'
+        : 'This is taking longer than usual. Check whether your change was saved before you try again.')
+      error.status = 408
+      throw error
+    }
     // Setup advice for developers stays in the console; people using HireX get a plain message.
     console.warn(`HireX API unreachable at ${buildApiUrl(base, path)}. Check that the backend is running and VITE_API_URL points to it.`)
     reportConnection(false)
-    const error = new Error(SERVER_UNREACHABLE)
-    error.unreachable = true
-    throw error
+    throw unreachable()
+  } finally {
+    clearTimeout(timer)
+  }
+
+  // HireX always explains its own errors as JSON. A 5xx without it comes from whatever stands in front of the API
+  // (the dev proxy, nginx, a host's gateway) and means the API itself is not answering.
+  if (response.status >= 500 && !isJson(response)) {
+    reportConnection(false)
+    throw unreachable(response.status === 500 ? undefined : response.status)
+  }
+  if (response.status === 503) {
+    const body = await response.clone().json().catch(() => null)
+    if (body?.code === 'maintenance') {
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('hirex:maintenance'))
+      throw unreachable(503)
+    }
   }
   reportConnection(true)
 
   if (response.status === 401 && token) onUnauthorized?.()
   return response
+}
+
+const STATUS_TEXT = {
+  400: 'HireX could not read that request. Check the details and try again.',
+  403: 'Your account does not have permission to do that.',
+  404: 'HireX could not find that. It may have been removed.',
+  429: 'Too many requests. Wait a little, then try again.',
+}
+
+function waitText(seconds) {
+  if (seconds < 60) return `You can try again in ${seconds} second${seconds === 1 ? '' : 's'}.`
+  const minutes = Math.ceil(seconds / 60)
+  return `You can try again in about ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`
+}
+
+/** The Error for a response that is not ok: a readable message, plus `status` so the page can choose what to show. */
+export async function apiError(response, { signedIn = false, fallback } = {}) {
+  const body = await response.json().catch(() => null)
+  const { status } = response
+  // "Not Found" and "Method Not Allowed" are the framework's own wording, not a message written for people.
+  const detail = ['Not Found', 'Method Not Allowed'].includes(body?.detail) ? '' : body?.detail
+  let message = status === 401 && signedIn ? SESSION_EXPIRED
+    : describeApiError(detail, fallback || STATUS_TEXT[status] || 'Something went wrong. Please try again in a moment.')
+  const wait = Number(response.headers?.get?.('retry-after'))
+  if (status === 429 && wait > 0) message = `${message} ${waitText(Math.ceil(wait))}`
+  const error = new Error(message)
+  error.status = status
+  return error
+}
+
+/** The JSON body of a response; throws apiError when it failed, and a 502 when the answer is not JSON at all. */
+export async function readJson(response, options) {
+  if (!response.ok) throw await apiError(response, options)
+  if (response.status === 204) return null
+  try {
+    return await response.json()
+  } catch {
+    const error = new Error('HireX received an answer it could not read. Please try again in a moment.')
+    error.status = 502
+    throw error
+  }
 }
 
 export const APPLICATION_STATUS_FILTERS = [

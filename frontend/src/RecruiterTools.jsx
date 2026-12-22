@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Ban, Filter, RotateCcw, ShieldCheck, Trophy } from 'lucide-react'
-import { apiFetch, describeApiError, shownError } from './apiClient'
+import { apiFetch, readJson, shownError } from './apiClient'
+import ListGate from './ListGate'
+import useRetryWhenBack from './useRetryWhenBack'
 
 const RANK_DECISIONS = { hired: ['Hired', 'green'], rejected: ['Not selected', 'gray'], shortlisted: ['Shortlisted', 'blue'] }
 
@@ -9,11 +11,7 @@ const RANK_DECISIONS = { hired: ['Hired', 'green'], rejected: ['Not selected', '
 function useAdminApi({ apiBase, token, onUnauthorized }) {
   return useCallback(async (path, options = {}) => {
     const response = await apiFetch({ base: apiBase, path, token, options, onUnauthorized })
-    const payload = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      throw new Error(describeApiError(payload.detail, `Request failed (${response.status}).`))
-    }
-    return payload
+    return readJson(response, { signedIn: true })
   }, [apiBase, token, onUnauthorized])
 }
 
@@ -66,6 +64,7 @@ export function CandidateRanking({ token, apiBase, onUnauthorized, jobs, onOpenC
   }, [request])
 
   useEffect(() => { load(initial.filters, initial.weights) }, [load, initial])
+  useRetryWhenBack(!data && Boolean(error), () => load(filters, weights))
 
   const setFilter = (key, next) => setFilters(current => ({ ...current, [key]: next }))
   const setWeight = (key, next) => setWeights(current => ({ ...current, [key]: Math.max(0, Math.min(100, Number(next) || 0)) }))
@@ -128,6 +127,7 @@ export function CandidateRanking({ token, apiBase, onUnauthorized, jobs, onOpenC
 
     {shownError(error) && <p className="hx-alert is-error" role="alert">{error}</p>}
 
+    {!data && <ListGate state={error ? 'failed' : 'loading'} onRetry={() => load(filters, weights)} label="ranking"/>}
     {data && <section className="panel table-panel hx-ranking-results" aria-labelledby="hx-ranking-title">
       <div className="panel-head"><div>
         <h2 id="hx-ranking-title">{data.job ? `Ranking for ${data.job.title}` : 'Ranking of all students'}</h2>

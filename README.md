@@ -46,6 +46,7 @@ frontend/
   src/                 React application and module components/styles
   dist/                Existing generated Vite output; rebuild after frontend changes
   package.json
+deploy/                Example nginx site for a production build
 docs/                  Source-of-truth discovery and audit documentation
 ```
 
@@ -179,6 +180,14 @@ npm run build
 ```
 
 **Database caution:** database setup is explicit. `python -m app.migrate upgrade` targets the configured `HIREX_DATABASE_URL` (default `backend/hirex.db`); do not point it at a valuable database until a protected backup is available. Backend tests must still be run with an isolated disposable database and synthetic files. Existing test files and their scopes are listed in [docs/AUDIT_READINESS.md](docs/AUDIT_READINESS.md).
+
+## Hosting and maintenance
+
+`npm run build` writes `frontend/dist`, including a `404.html` that is a copy of `index.html`. A host that answers unknown addresses with `404.html` (nginx, GitHub Pages, Netlify, Cloudflare Pages) opens HireX there, and HireX shows its own Page Not Found screen with a real 404 status. Send `/api/` to the backend before that rule so API errors stay JSON. [deploy/nginx.conf](deploy/nginx.conf) is an example; it has not been run against a live nginx from this repository.
+
+HireX pages live after `#` (`/#/job-roles`), so refreshing or sharing one needs no server rule.
+
+To show the maintenance screen, set `HIREX_MAINTENANCE=true` in the backend environment and restart the API. Every `/api/` route except `/api/health` then answers 503, and open pages cover themselves without losing what was typed. Remove the setting and restart to end it; open pages come back on their own within about 30 seconds.
 
 ## Known limitations and security notes
 

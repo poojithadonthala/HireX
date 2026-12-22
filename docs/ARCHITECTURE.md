@@ -33,7 +33,7 @@ Arrows indicate calls found in code, not deployment topology. The repository con
 - Core routes and models are in `main.py` / `database.py`; assessments use `assessment_api.py`, `assessment_models.py`, `services/assessment_service.py`; interviews use `interview_api.py`, `interview_models.py`, `services/interview_service.py`.
 - SQLAlchemy `SessionLocal` binds to a SQLite engine. `get_db` yields/closes a session. SQLite `check_same_thread=False` is set.
 - `database.py` hard-codes `backend/hirex.db`; there is no environment lookup, Alembic directory or migration history. `migrate_schema()` only performs add-column/index statements for the core `users` table. `Base.metadata.create_all` creates current model tables but does not migrate existing table definitions comprehensively.
-- Backend errors typically raise FastAPI `HTTPException`; request validation is from Pydantic. No shared custom exception envelope was found.
+- Backend errors typically raise FastAPI `HTTPException`; request validation is from Pydantic. `app/error_handling.py` adds the cases FastAPI does not answer as JSON: an unexpected failure is a 500 with a general `detail` (the traceback goes to the server log only), a busy database is a 503 with `Retry-After`, and an ID too large for SQLite is a 400. In the browser, `src/apiClient.js` turns every failed response into an error with a readable message and its `status`.
 
 ## Authentication and authorization flow
 
@@ -87,9 +87,10 @@ Password-reset request requires SMTP config and sends a six-digit code. Code is 
 | `HIREX_SMTP_*` | Optional SMTP for OTP; host, port, user, password, from; TLS controls in README |
 | `OPENAI_API_KEY`, `HIREX_OPENAI_MODEL` | Optional assessment question generation |
 | `HIREX_LLM_API_KEY` or `OPENAI_API_KEY`, `HIREX_LLM_MODEL`, `HIREX_LLM_BASE_URL` | Optional interview provider |
+| `HIREX_MAINTENANCE` | `true` answers every `/api/` route except `/api/health` with 503 and `code: "maintenance"` |
 | `VITE_API_URL` | Optional browser API origin; defaults to same-origin `/api` dev proxy |
 
-Uploads are local beneath backend. `.gitignore` ignores SQLite DB, venv, pycache, frontend node_modules and interview uploads; it does not ignore every path under general `backend/uploads`. Review repository tracking before handling real candidate files. No deployment, TLS termination, reverse proxy, production object storage, observability, backup, rate-limit middleware, or lifecycle retention configuration was found. Do not treat local defaults as production-safe.
+Uploads are local beneath backend. `.gitignore` ignores SQLite DB, venv, pycache, frontend node_modules and interview uploads; it does not ignore every path under general `backend/uploads`. Review repository tracking before handling real candidate files. `deploy/nginx.conf` is an untested example for serving the build and passing `/api/` to the backend. No deployment, TLS termination, production object storage, observability, backup, rate-limit middleware, or lifecycle retention configuration was found. Do not treat local defaults as production-safe.
 
 ## Known architecture limitations
 
