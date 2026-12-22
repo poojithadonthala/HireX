@@ -150,6 +150,7 @@ test('too many requests says how long to wait', async () => {
 
 test('framework wording and unreadable answers never reach the page', async () => {
   assert.equal((await apiError(json({ detail: 'Not Found' }, 404))).message, 'HireX could not find that. It may have been removed.')
+  assert.match((await apiError(new Response('<html>413 Request Entity Too Large</html>', { status: 413 }))).message, /too large to send/)
   assert.equal((await apiError(new Response('Traceback (most recent call last)', { status: 500 }))).message, 'Something went wrong. Please try again in a moment.')
   await assert.rejects(readJson(new Response('<html></html>', { status: 200 })), error => error.status === 502)
 })

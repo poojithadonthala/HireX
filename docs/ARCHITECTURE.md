@@ -33,6 +33,7 @@ Arrows indicate calls found in code, not deployment topology. The repository con
 - Core routes and models are in `main.py` / `database.py`; assessments use `assessment_api.py`, `assessment_models.py`, `services/assessment_service.py`; interviews use `interview_api.py`, `interview_models.py`, `services/interview_service.py`.
 - SQLAlchemy `SessionLocal` binds to a SQLite engine. `get_db` yields/closes a session. SQLite `check_same_thread=False` is set.
 - `database.py` hard-codes `backend/hirex.db`; there is no environment lookup, Alembic directory or migration history. `migrate_schema()` only performs add-column/index statements for the core `users` table. `Base.metadata.create_all` creates current model tables but does not migrate existing table definitions comprehensively.
+- `app/request_limits.py` caps the size of every request body, counting the bytes as they arrive, because FastAPI reads the body before it checks who is signed in. A new upload endpoint must be added to `UPLOAD_PATHS` there.
 - Backend errors typically raise FastAPI `HTTPException`; request validation is from Pydantic. `app/error_handling.py` adds the cases FastAPI does not answer as JSON: an unexpected failure is a 500 with a general `detail` (the traceback goes to the server log only), a busy database is a 503 with `Retry-After`, and an ID too large for SQLite is a 400. In the browser, `src/apiClient.js` turns every failed response into an error with a readable message and its `status`.
 
 ## Authentication and authorization flow

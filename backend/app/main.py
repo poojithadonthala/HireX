@@ -28,6 +28,7 @@ from .auth import hash_password, verify_password, token_for, current_user, requi
 from .auth_protection import auth_rate_limit
 from .config import validate_runtime_config
 from .error_handling import ErrorResponses, maintenance_enabled
+from .request_limits import RequestSizeLimit
 from .services.scoring import analyze
 from .services.documents import extract_document_text
 from .assessment_api import router as assessment_router
@@ -45,7 +46,9 @@ RUNTIME_ENV=validate_runtime_config()
 app=FastAPI(title='HireX ATS API', version='1.0.0', docs_url=None if RUNTIME_ENV=='production' else '/docs', redoc_url=None if RUNTIME_ENV=='production' else '/redoc', openapi_url=None if RUNTIME_ENV=='production' else '/openapi.json')
 default_cors_origins=['http://localhost:5173','http://127.0.0.1:5173','http://localhost:5174','http://127.0.0.1:5174']
 cors_origins=[origin.strip().rstrip('/') for origin in os.getenv('HIREX_CORS_ORIGINS', ','.join(default_cors_origins)).split(',') if origin.strip()]
-app.add_middleware(ErrorResponses)  # added before CORS so the CORS headers also reach error answers
+# The last one added runs first, so CORS wraps the other two and its headers also reach their error answers.
+app.add_middleware(RequestSizeLimit)
+app.add_middleware(ErrorResponses)
 app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_credentials=False, allow_methods=['*'], allow_headers=['*'], expose_headers=['Retry-After'])
 app.include_router(assessment_router)
 app.include_router(interview_router)
