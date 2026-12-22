@@ -93,6 +93,26 @@ class InterviewMonitoringHttpTests(RecruiterToolsHttpBase):
         self.assertEqual((own["monitoring"], own["tab_events"]), (None, []))
 
 
+    def test_the_ai_notes_about_an_answer_go_to_the_recruiter_only(self):
+        notes = {"score": 70, "confidence": "low", "evidence": ["the query in mind"], "strengths": ["Clear"], "improvements": ["Add an example"],
+                 "follow_up_needed": True, "follow_up_reason": "Vague on trade-offs", "human_review": True}
+        feedback = {key: notes[key] for key in ("score", "evidence", "strengths", "improvements")}
+        with self.Session() as db:
+            turn = InterviewTurn(session_id=self.session.id, sequence=1, question="How do you index a table?", competency="SQL", rationale="Probe the resume claim")
+            db.add(turn); db.commit()
+            turn_id = turn.id
+        path = f"/api/interviews/{self.session.id}"
+        with patch.object(interview_api, "evaluate_answer", return_value=notes):
+            saved = self.client.post(f"{path}/answer", json={"question_id": turn_id, "answer": "With the query in mind"}, headers=self.headers(self.alice))
+        self.assertEqual(saved.json()["evaluation"], feedback)
+        finished = self.client.post(f"{path}/complete", headers=self.headers(self.alice)).json()
+        again = self.client.post(f"{path}/complete", headers=self.headers(self.alice)).json()
+        for own in (finished, again, self.report(self.alice)):
+            self.assertEqual(own["turns"][0]["evaluation"], feedback)
+            self.assertNotIn("rationale", own["turns"][0])
+        recruiter = self.report()["turns"][0]
+        self.assertEqual((recruiter["evaluation"], recruiter["rationale"]), (notes, "Probe the resume claim"))
+
     def test_a_student_can_read_their_own_report_without_the_recruiter_parts(self):
         with self.Session() as db:
             db.add(InterviewTurn(session_id=self.session.id, sequence=1, question="How do you index a table?", competency="SQL", answer="With the query in mind",
