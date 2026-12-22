@@ -295,103 +295,19 @@ body::after {
 .app :is(.bar, .progress) i { background: linear-gradient(90deg, var(--nx-ice-deep), var(--nx-ice)) !important; box-shadow: 0 0 14px rgb(var(--nx-accent-rgb) / 40%); }
 
 /* ---------- Buttons ---------- */
-/* Primary actions are a small night sky: a dark pill with stars and a blue/green nebula, in both themes.
-   On hover the stars drift, a comet crosses and stars burst out from the pointer (liquidCards.js passes the
-   pointer as --mx / --my); pressing stretches the stars into streaks. HireX's own take on a "cosmic button". */
-.app .primary, .auth-shell .primary, .workspace-loading .primary, .app-error .primary, .crop-dialog .primary {
-  --cosmic-ink: #eef8fc;
-  --cosmic-a: 127 227 180; /* HireX green */
-  --cosmic-b: 95 198 220;  /* HireX ice blue */
-  --cosmic-c: 63 123 255;  /* deep blue */
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at 9px 11px, rgb(255 255 255 / 95%) 0 .7px, transparent 1.2px),
-    radial-gradient(circle at 41px 31px, rgb(255 255 255 / 65%) 0 .6px, transparent 1.1px),
-    radial-gradient(circle at 67px 8px, rgb(255 255 255 / 80%) 0 .6px, transparent 1.1px),
-    radial-gradient(circle at 23px 38px, rgb(var(--cosmic-b) / 95%) 0 .8px, transparent 1.4px),
-    radial-gradient(circle at 58px 22px, rgb(255 255 255 / 55%) 0 .6px, transparent 1.1px),
-    radial-gradient(circle at 101px 14px, rgb(255 255 255 / 70%) 0 .6px, transparent 1.1px),
-    radial-gradient(circle at 117px 35px, rgb(var(--cosmic-a) / 90%) 0 .8px, transparent 1.4px),
-    radial-gradient(70% 150% at 10% 125%, rgb(var(--cosmic-b) / 40%), transparent 62%),
-    radial-gradient(60% 140% at 94% -35%, rgb(var(--cosmic-a) / 32%), transparent 60%),
-    radial-gradient(90% 170% at 55% 50%, rgb(var(--cosmic-c) / 16%), transparent 70%),
-    linear-gradient(180deg, #0d1a28 0%, #060c16 100%) !important;
-  background-size: 83px 46px, 83px 46px, 83px 46px, 83px 46px, 137px 46px, 137px 46px, 137px 46px, 100% 100%, 100% 100%, 100% 100%, 100% 100% !important;
-  color: var(--cosmic-ink) !important;
-  border: 0 !important;
-  border-radius: 999px !important;
-  font-weight: 700 !important;
-  box-shadow: inset 0 0 0 1px rgb(var(--cosmic-b) / 34%), inset 0 1px 0 rgb(255 255 255 / 12%), 0 8px 26px rgb(var(--cosmic-c) / 22%) !important;
-  transition: box-shadow .25s ease, transform .2s ease, filter .2s ease;
+/* Main actions: one solid HireX blue-green in both themes. Size and shape are set in "One button" at the end. */
+:is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) .primary {
+  --btn: #0b7c92;
+  --btn-hover: #0a6b7f;
+  background: var(--btn) !important;
+  border: 1px solid rgb(255 255 255 / 14%) !important;
+  color: #fff !important;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%) !important;
+  transition: background-color .15s ease, border-color .15s ease;
 }
-.app .primary *, .auth-shell .primary *, .workspace-loading .primary *, .app-error .primary *, .crop-dialog .primary * { color: var(--cosmic-ink) !important; }
-.app .primary:hover:not(:disabled), .auth-shell .primary:hover:not(:disabled), .workspace-loading .primary:hover:not(:disabled), .app-error .primary:hover:not(:disabled), .crop-dialog .primary:hover:not(:disabled) {
-  box-shadow: inset 0 0 0 1px rgb(var(--cosmic-a) / 55%), inset 0 1px 0 rgb(255 255 255 / 16%), 0 0 22px rgb(var(--cosmic-a) / 28%), 0 10px 34px rgb(var(--cosmic-c) / 34%) !important;
-  transform: translateY(-1px);
-  animation: nx-cosmic-drift 7s linear infinite;
-}
-.app .primary:focus-visible, .auth-shell .primary:focus-visible, .workspace-loading .primary:focus-visible, .app-error .primary:focus-visible, .crop-dialog .primary:focus-visible {
-  outline: 2px solid rgb(var(--cosmic-a)) !important;
-  outline-offset: 3px;
-}
-.app .primary:active:not(:disabled), .auth-shell .primary:active:not(:disabled) { filter: brightness(1.18); }
-.app .primary:disabled, .auth-shell .primary:disabled, .crop-dialog .primary:disabled { filter: saturate(.45) brightness(.85); box-shadow: inset 0 0 0 1px rgb(var(--cosmic-b) / 16%) !important; }
-/* comet (::before) and star burst (::after); the sign-in button keeps its own arrow and light sweep */
-.app .primary::before, .workspace-loading .primary::before, .app-error .primary::before, .crop-dialog .primary::before,
-.app .primary::after, .workspace-loading .primary::after, .app-error .primary::after, .crop-dialog .primary::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0;
-}
-.app .primary::before, .workspace-loading .primary::before, .app-error .primary::before, .crop-dialog .primary::before {
-  top: 28%;
-  left: -45%;
-  width: 40%;
-  height: 1.5px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, transparent, rgb(var(--cosmic-b) / 75%) 70%, #fff);
-  box-shadow: 0 0 6px rgb(var(--cosmic-b) / 80%);
-  rotate: -10deg;
-}
-.app .primary::after, .workspace-loading .primary::after, .app-error .primary::after, .crop-dialog .primary::after {
-  left: var(--mx, 50%);
-  top: var(--my, 50%);
-  width: 96px;
-  height: 96px;
-  translate: -50% -50%;
-  scale: .2;
-  background:
-    radial-gradient(circle at 50% 10%, #fff 0 1.3px, transparent 2px),
-    radial-gradient(circle at 85% 28%, rgb(var(--cosmic-a)) 0 1.2px, transparent 1.9px),
-    radial-gradient(circle at 90% 68%, #fff 0 1px, transparent 1.7px),
-    radial-gradient(circle at 54% 92%, rgb(var(--cosmic-b)) 0 1.3px, transparent 2px),
-    radial-gradient(circle at 13% 74%, #fff 0 1.1px, transparent 1.8px),
-    radial-gradient(circle at 15% 25%, rgb(var(--cosmic-a)) 0 1.1px, transparent 1.8px),
-    radial-gradient(circle at 34% 50%, #fff 0 .8px, transparent 1.4px),
-    radial-gradient(circle at 70% 46%, #fff 0 .8px, transparent 1.4px),
-    radial-gradient(circle, rgb(var(--cosmic-b) / 30%), transparent 45%);
-}
-:is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:hover:not(:disabled)::before { animation: nx-comet 2.2s ease-in .15s infinite; }
-:is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:hover:not(:disabled)::after { animation: nx-star-burst 1.2s ease-out infinite; }
-/* press and hold: the stars stretch into light-speed streaks */
-:is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:active:not(:disabled)::after { animation: none; opacity: .95; scale: 3.2 .3; transition: scale .35s ease-out; }
-@keyframes nx-cosmic-drift {
-  to { background-position: -83px 0, -83px 0, -83px 0, -83px 0, -137px 0, -137px 0, -137px 0, 0 0, 0 0, 0 0, 0 0; }
-}
-@keyframes nx-comet { 0% { left: -45%; opacity: 0; } 12%, 70% { opacity: 1; } 100% { left: 115%; opacity: 0; } }
-@keyframes nx-star-burst { 0% { scale: .15; opacity: 0; } 18% { opacity: 1; } 100% { scale: 1.6; opacity: 0; } }
-html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) .primary:not(:disabled) {
-  box-shadow: inset 0 0 0 1px rgb(var(--cosmic-b) / 40%), inset 0 1px 0 rgb(255 255 255 / 14%), 0 8px 22px rgb(13 40 70 / 24%) !important;
-}
-@media (prefers-reduced-motion: reduce) {
-  :is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) .primary:hover:not(:disabled) { animation: none; transform: none; }
-  :is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:is(:hover, :active)::before,
-  :is(.app, .workspace-loading, .app-error, .crop-dialog) .primary:is(:hover, :active)::after { animation: none !important; opacity: 0 !important; }
-}
+:is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) .primary * { color: #fff !important; }
+:is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) .primary:hover:not(:disabled) { background: var(--btn-hover) !important; border-color: rgb(255 255 255 / 34%) !important; }
+:is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) .primary:disabled { opacity: .55; cursor: not-allowed; }
 .app button:active:not(:disabled), .auth-shell button:active:not(:disabled) { transform: scale(.98); }
 
 .app .secondary, .auth-shell .secondary, .workspace-loading .secondary, .crop-dialog .secondary,
@@ -402,7 +318,6 @@ html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, 
   box-shadow: none !important;
 }
 .app .secondary *, .auth-shell .secondary * { color: inherit !important; }
-.app .secondary { border-radius: 999px !important; }
 .app .secondary:hover:not(:disabled), .auth-shell .secondary:hover:not(:disabled), .app .nice-select-trigger:hover {
   background: rgb(var(--nx-fg-rgb) / 10%) !important;
   border-color: rgb(var(--nx-accent-rgb) / 45%) !important;
@@ -739,30 +654,8 @@ html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, 
   position: relative;
   height: 52px !important;
   min-height: 52px !important;
-  padding: 0 64px 0 24px !important;
-  justify-content: flex-start !important;
-  text-align: left;
   font-size: 15px !important;
 }
-.auth-shell .auth-submit::after {
-  content: "\203A";
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: linear-gradient(160deg, #d8f6fc, #a7e6f3);
-  color: #07202a;
-  font-size: 24px;
-  line-height: 1;
-  padding-bottom: 3px;
-  transition: transform .25s ease;
-}
-.auth-shell .auth-submit:hover:not(:disabled)::after { transform: translate(3px, -50%); }
 .auth-shell .auth-google, .auth-shell .secondary.full {
   height: 50px !important;
   min-height: 50px !important;
@@ -808,12 +701,6 @@ html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, 
 .app .welcome > .primary, .app .page-title > .primary {
   width: auto !important;
   min-width: max-content;
-  height: 44px;
-  padding: 0 20px !important;
-  font-size: 14px !important;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   white-space: nowrap;
 }
 @media (max-width: 760px) {
@@ -822,7 +709,7 @@ html[data-theme="light"] :is(.app, .auth-shell, .workspace-loading, .app-error, 
 }
 @media (prefers-reduced-motion: reduce) {
   .auth-shell::after { animation: none; }
-  .app .metric, .app .primary, .auth-shell .auth-submit::after { transition: none !important; }
+  .app .metric, .app .primary { transition: none !important; }
 }
 
 /* =====================================================================
@@ -1084,7 +971,6 @@ html[data-theme="light"] .auth-shell .auth-wordmark span {
   background-clip: text;
 }
 html[data-theme="light"] .auth-shell .auth-card { box-shadow: inset 0 1px 0 #fff, 0 30px 80px rgb(15 28 36 / 14%) !important; }
-html[data-theme="light"] .auth-shell .auth-submit::after { background: linear-gradient(160deg, #ffd6e7, #ff8fbd); color: #3a0a1e; }
 html[data-theme="light"] .auth-shell .auth-gauge::before { border-top-color: rgb(15 28 36 / 22%); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1693,24 +1579,10 @@ html[data-theme="light"] .auth-intro-word span { background: linear-gradient(180
   from { opacity: 0; translate: 0 16px; filter: blur(6px); }
   to { opacity: 1; translate: 0 0; filter: blur(0); }
 }
-/* the sign-in button sweeps a light across once it lands */
-.auth-shell .auth-submit { position: relative; overflow: hidden; }
-.auth-shell .auth-submit::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 45%) 50%, transparent 70%);
-  translate: -120% 0;
-  animation: nx-submit-sweep 6s ease-in-out infinite;
-  animation-delay: calc(var(--nx-in) + 1.15s);
-  pointer-events: none;
-}
-@keyframes nx-submit-sweep { 0% { translate: -120% 0; } 20%, 100% { translate: 120% 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   .orb-mark, .orb-mark.is-intro, .auth-intro, .auth-intro::after, .auth-intro-word,
-  .auth-shell :is(.auth-nav, .auth-wordmark, .auth-hero > *, .auth-card > *, .auth-form > *, .auth-foot),
-  .auth-shell .auth-submit::before { animation: none !important; }
+  .auth-shell :is(.auth-nav, .auth-wordmark, .auth-hero > *, .auth-card > *, .auth-form > *, .auth-foot) { animation: none !important; }
 }
 
 /* =====================================================================
@@ -3113,3 +2985,44 @@ html[data-theme="light"] {
   .app .hx-bell-wrap { position: static; }
   .app .hx-bell-panel { top: 66px; right: 12px; left: 12px; width: auto; }
 }
+
+/* =====================================================================
+   One button. design-system.css still gives every .primary/.secondary at
+   least 82px of height; real <button>s were corrected there, but file
+   pickers (<label>) and links were not, so they grew into tall ovals.
+   ===================================================================== */
+:is(.app, .workspace-loading, .app-error, .crop-dialog) :is(.primary, .secondary, .danger-button, .assessment-button, .hx-meet-link) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: fit-content !important;
+  min-height: 40px !important;
+  padding: 8px 16px !important;
+  border-radius: 10px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  line-height: 20px !important;
+  text-align: center;
+  cursor: pointer;
+}
+:is(.app, .workspace-loading, .app-error, .crop-dialog) :is(.primary, .secondary, .danger-button, .assessment-button, .hx-meet-link):disabled { cursor: not-allowed; }
+:is(.app, .crop-dialog) :is(.primary, .secondary, .danger-button, .assessment-button) svg { flex: none; width: 16px; height: 16px; }
+/* inside a form grid a button keeps its own width instead of filling the row */
+.app :is(.primary, .assessment-button) { justify-self: start; }
+/* small buttons for table rows */
+.app :is(.hx-review-button, .hx-meet-link) { min-height: 34px !important; padding: 6px 12px !important; border-radius: 8px !important; font-size: 13px !important; line-height: 18px !important; white-space: nowrap; }
+.app :is(.icon-button, .assessment-icon) { display: inline-grid; place-items: center; width: 38px !important; min-width: 38px !important; height: 38px !important; min-height: 38px !important; padding: 0 !important; border-radius: 10px !important; }
+.app .retry-button { min-height: 34px !important; padding: 6px 12px !important; border-radius: 8px !important; font-size: 13px !important; font-weight: 600 !important; line-height: 18px !important; }
+.app .hx-bell-mark { border-radius: 8px !important; }
+/* a file picker is a <label>: show keyboard focus from the input inside it */
+.app label:is(.primary, .secondary):focus-within { outline: 2px solid rgb(var(--nx-accent-rgb)) !important; outline-offset: 2px; }
+:is(.app, .auth-shell, .workspace-loading, .app-error, .crop-dialog) :is(.primary, .secondary, .danger-button, .assessment-button):focus-visible { outline: 2px solid rgb(var(--nx-accent-rgb)) !important; outline-offset: 2px; }
+/* sign-in page: full width, same height and corners as the fields above */
+.auth-shell :is(.auth-submit, .auth-google, .primary.full, .secondary.full) { display: flex; align-items: center; justify-content: center; gap: 10px; border-radius: 12px !important; font-weight: 600 !important; }
+.auth-shell .password-field button { min-height: 0 !important; }
+.app .password-card > .primary { margin-top: 12px; }
+/* these two need to beat general label and form-control colours */
+.app :is(button, label, a).primary.primary { color: #fff !important; }
+.app button.danger-button.danger-button { color: var(--nx-err-ink) !important; border-color: var(--nx-tint-bad-edge) !important; }
