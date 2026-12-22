@@ -1248,7 +1248,7 @@ html[data-theme="light"] .app .sidebar .user-mini .avatar-slot::after { box-shad
 .app .sidebar.collapsed { left: 9px !important; width: 58px !important; padding: 14px 6px 8px !important; }
 
 @media (max-width: 1100px) {
-  .app .sidebar { width: calc(min(var(--sidebar-width, 260px), 220px) - 20px) !important; }
+  .app .sidebar { width: calc(min(var(--sidebar-width, 260px), 232px) - 20px) !important; }
 }
 @media (max-width: 760px) {
   .app .sidebar { top: 8px !important; bottom: 8px !important; left: 7px !important; width: 58px !important; padding: 12px 6px 8px !important; border-radius: 18px !important; }
@@ -3005,4 +3005,111 @@ html[data-theme="light"] {
 }
 @media (prefers-reduced-motion: reduce) {
   .app .final-stat:hover { translate: none; }
+}
+
+/* =====================================================================
+   Header and sidebar alignment. The logo, labels, menu icons and profile
+   picture start on one line; counts, the toggle and sign-out end on one
+   line. The header is level with the logo, its controls are one height,
+   and its edges match the page below it.
+   ===================================================================== */
+.app .topbar {
+  height: 84px;
+  min-height: 84px !important;
+  gap: 14px;
+  padding: 0 clamp(18px, 3vw, 42px);
+}
+.app .topbar :is(.feature-back, .mobile-menu, .notification-control) {
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px !important;
+  min-width: 40px !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  margin: 0;
+  padding: 0 !important;
+  border-radius: 12px !important;
+}
+.app .topbar .feature-back { gap: 8px; width: auto !important; padding: 0 14px 0 11px !important; }
+.app .topbar :is(.feature-back, .mobile-menu) svg { width: 18px; height: 18px; flex: none; }
+.app .topbar .crumb { flex: 1 1 0; flex-wrap: nowrap; gap: 8px; margin: 0; white-space: nowrap; line-height: 20px; }
+.app .topbar .crumb svg { flex: none; }
+.app .topbar .crumb b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app .topbar .top-right { flex: none; flex-wrap: nowrap; gap: 12px; }
+.app .topbar .status-dot { margin: 0 -4px 0 0; }
+.app .topbar .workspace-caption { line-height: 20px; white-space: nowrap; }
+.app .topbar .theme-rocker { align-items: center; margin: 0; }
+.app .topbar .theme-rocker-plate { width: 24px; height: 40px; }
+.app .topbar .theme-rocker-led { margin: 0; }
+.app .topbar .profile-menu-wrap { margin-right: -8px; }
+.app .topbar .account-avatar-button { height: 48px; min-height: 48px !important; padding: 0 8px !important; }
+.app .topbar .account-avatar-button > svg { flex: none; color: var(--nx-ink-2); opacity: 1; rotate: 90deg; transition: rotate .2s ease; }
+.app .topbar .account-avatar-button[aria-expanded="true"] > svg { rotate: -90deg; }
+
+/* these buttons turn box-shadow off, which also hid their keyboard focus ring */
+.app :is(.sidebar-toggle, .close-mobile, .feature-back, .mobile-menu, .notification-control, .user-mini button):focus-visible { outline: 2px solid rgb(var(--nx-accent-rgb)) !important; outline-offset: 2px; }
+
+.app .sidebar .nav-label { text-wrap: balance; }
+.app .sidebar .workspace-label { white-space: nowrap; letter-spacing: .16em !important; overflow: hidden; text-overflow: ellipsis; }
+.app .sidebar .help-card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 10px; margin-bottom: 8px; padding: 10px 9px; border-radius: 16px; }
+.app .sidebar .help-card > :is(p, button) { grid-column: 1 / -1; }
+.app .sidebar .help-card p { margin: 6px 0 4px !important; }
+.app .sidebar .help-card button { min-height: 24px !important; }
+
+@media (min-width: 761px) {
+  .app .sidebar:not(.collapsed) .brand { align-items: center; min-height: 34px; padding: 0 10px !important; }
+  .app .sidebar:not(.collapsed) { padding-top: 12px !important; }
+  .app .sidebar .sidebar-toggle { width: 34px !important; height: 34px !important; min-height: 34px !important; padding: 0 !important; }
+  .app .sidebar:not(.collapsed) .workspace-label { margin: 14px 10px 10px !important; padding-bottom: 12px; border-bottom: 1px solid rgb(var(--nx-panel-ink) / 8%); }
+  .app .sidebar:not(.collapsed) .sidebar-group-label { padding: 0 10px 2px !important; }
+  .app .sidebar:not(.collapsed) .side-nav { gap: 14px !important; padding-bottom: 4px; }
+  .app .sidebar:not(.collapsed) .nav-item { min-height: 38px !important; padding: 7px 10px !important; border-width: 0 !important; }
+  .app .sidebar:not(.collapsed) .user-mini { padding: 8px 10px 8px 9px !important; }
+  /* the sign-out icon has no visible box, so the icon itself sits on the line */
+  .app .sidebar:not(.collapsed) .user-mini button { margin-right: -7px; }
+  .app .sidebar.collapsed { padding-top: 12px !important; }
+}
+/* short windows: tighter rows, so the last menu item stays in view */
+@media (min-width: 761px) and (max-height: 780px) {
+  .app .sidebar:not(.collapsed) .side-nav { gap: 8px !important; }
+  .app .sidebar:not(.collapsed) .nav-item { min-height: 36px !important; padding-block: 5px !important; }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .app .sidebar:not(.collapsed) .workspace-label { margin-right: 0 !important; letter-spacing: 0 !important; }
+}
+@media (max-width: 900px) {
+  .app .topbar .feature-back { width: 40px !important; padding: 0 !important; }
+}
+@media (max-width: 760px) {
+  .app .topbar { flex-wrap: nowrap; height: 60px; min-height: 60px !important; gap: 8px; padding: 0 15px; }
+  .app .topbar .top-right { gap: 10px; }
+  .app .topbar .status-dot, .app .topbar .account-avatar-button > svg { display: none; }
+  .app .topbar .profile-menu-wrap { margin: 0; }
+  .app .topbar .account-avatar-button { height: 40px; min-height: 40px !important; padding: 0 !important; border: 0 !important; border-radius: 50%; }
+
+  /* the menu button opens the full menu, with the same lines as on a computer */
+  .app aside.sidebar.show { z-index: 60; width: min(290px, 86vw) !important; max-width: 86vw; padding: 12px !important; box-shadow: 12px 0 40px rgb(0 0 0 / 35%) !important; }
+  .app aside.sidebar.show .brand { flex-direction: row; justify-content: flex-start !important; align-items: center; gap: 10px !important; min-height: 40px; padding: 0 0 0 10px !important; }
+  .app aside.sidebar.show .brand .brand-mark { display: grid !important; }
+  .app aside.sidebar.show .brand > span { display: block !important; }
+  .app aside.sidebar.show .brand .brand-actions { display: flex !important; margin: 0 0 0 auto !important; }
+  .app aside.sidebar.show .brand .sidebar-toggle { display: none !important; }
+  .app aside.sidebar.show .brand .close-mobile { display: grid !important; place-items: center; width: 40px; height: 40px; min-height: 40px !important; padding: 0 !important; border-radius: 12px; }
+  .app aside.sidebar.show :is(.workspace-label, .sidebar-group-label, .nav-label) { display: block !important; }
+  .app aside.sidebar.show .workspace-label { margin: 12px 10px 10px !important; padding-bottom: 12px; border-bottom: 1px solid rgb(var(--nx-panel-ink) / 8%); }
+  .app aside.sidebar.show .sidebar-group-label { padding: 0 10px 2px !important; }
+  .app aside.sidebar.show :is(.nav-count, .nav-soon) { display: inline-block !important; }
+  .app aside.sidebar.show .side-nav { gap: 14px !important; }
+  .app aside.sidebar.show .nav-item { justify-content: flex-start !important; width: 100% !important; min-height: 42px !important; margin-inline: 0 !important; padding: 8px 10px !important; border-width: 0 !important; }
+  .app aside.sidebar.show .user-mini { flex-direction: row; justify-content: flex-start; gap: 10px; padding: 8px 10px 8px 9px !important; }
+  .app aside.sidebar.show .user-mini > div { display: grid !important; }
+  .app aside.sidebar.show .user-mini > button { display: grid !important; width: 40px !important; height: 40px !important; margin-right: -12px; }
+}
+/* phones: the page's own heading is right below, so the trail gives its room to the controls */
+@media (max-width: 480px) {
+  .app .topbar .crumb { display: none; }
+  .app .topbar .top-right { margin-left: auto; }
+  .app .hx-bell-wrap { position: static; }
+  .app .hx-bell-panel { top: 66px; right: 12px; left: 12px; width: auto; }
 }
