@@ -11,6 +11,7 @@
 - Public signup creates `student`. Admin provisioning is an out-of-band shell command.
 - Most resource ownership failures are 403; missing resources 404. Exact additional status codes are summarized where verified.
 - Every error is JSON with a `detail` message. 422 `detail` is a list of field problems. 429 and busy or maintenance 503 answers carry `Retry-After` in seconds. An unexpected failure is a 500 with a general message; its cause is only in the server log.
+- A request body over the general limit answers 413 before sign-in is checked: 2 MB, 16 MB for file uploads and the question import, 310 MB for interview recordings. The smaller per-file limits below still apply.
 - While `HIREX_MAINTENANCE` is on, every `/api/` route except `/api/health` answers 503 with `{"detail": …, "code": "maintenance"}`.
 - No route declares an explicit response model; responses below describe handler return shapes verified in source, not generated schema guarantees.
 

@@ -106,6 +106,7 @@ const STATUS_TEXT = {
   400: 'HireX could not read that request. Check the details and try again.',
   403: 'Your account does not have permission to do that.',
   404: 'HireX could not find that. It may have been removed.',
+  413: 'That is too large to send. Choose a smaller file or shorten the text.',
   429: 'Too many requests. Wait a little, then try again.',
 }
 
