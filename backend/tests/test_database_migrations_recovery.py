@@ -101,6 +101,16 @@ class DatabaseMigrationTests(unittest.TestCase):
         with self.engine.connect() as conn:
             self.assertEqual(tuple(conn.execute(text('SELECT name,suspended_at FROM users WHERE id=12')).one()), ('Synthetic Student', None))
 
+    def test_event_length_is_added_to_existing_interview_events(self):
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')
+            conn.exec_driver_sql('CREATE TABLE interview_events (id VARCHAR(36) PRIMARY KEY, session_id VARCHAR(36), event_type VARCHAR(40), occurred_at DATETIME)')
+            conn.exec_driver_sql("INSERT INTO interview_events (id,session_id,event_type,occurred_at) VALUES ('e-1','s-1','page_hidden','2026-01-01 10:00:00')")
+        self.assertEqual(run_migrations(self.engine), LATEST_VERSION)
+        with self.engine.connect() as conn:
+            row = conn.execute(text("SELECT event_type,duration_seconds FROM interview_events WHERE id='e-1'")).one()
+        self.assertEqual(tuple(row), ('page_hidden', None))
+
     def test_pause_columns_are_added_to_an_existing_interview_table(self):
         with self.engine.begin() as conn:
             conn.exec_driver_sql('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120), email VARCHAR(255), password_hash VARCHAR(255), role VARCHAR(20), register_number VARCHAR(80), created_at DATETIME)')

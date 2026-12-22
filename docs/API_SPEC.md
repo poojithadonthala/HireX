@@ -133,7 +133,7 @@ Assessment handlers commonly use 400 for invalid workflow requests, 403 for unau
 | `POST /{session_id}/resume` | Student owner | Retrieve in-progress consented session |
 | `POST /{session_id}/question` | Student owner | Fetch current unanswered question or generate next; provider dependency; 409 invalid/finished state, 503 unconfigured provider, 502/504 provider errors |
 | `POST /{session_id}/answer` | Student owner | Save answer first, then provider evaluation; response contains saved flag and evaluation; prior response is immutable |
-| `POST /{session_id}/events` | Student owner | Store allowed visibility/camera events |
+| `POST /{session_id}/events` | Student owner | Store allowed context events. Each item is an event name, or `{type, duration_seconds?, seconds_ago?}`; at most 50 per request and 500 per interview. Unknown types are ignored; nothing is stored while the interview is paused. The recruiter's interview detail returns them as `monitoring` |
 | `POST /{session_id}/complete` | Student owner | Complete after current answer is finished or grace window passed |
 | `POST /{session_id}/recording` | Candidate in active session | Multipart WebM/MP4 upload, max 300 MB; 400 empty, 413 too large, 415 unsupported type |
 | `GET /{session_id}/recording` | Admin | Stream recording, private/no-store; 404 absent/unavailable |

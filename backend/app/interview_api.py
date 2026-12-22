@@ -21,6 +21,13 @@ router = APIRouter(prefix="/api/interviews", tags=["AI interviews"])
 MAX_PAUSES = 2
 PAUSE_LIMIT_SECONDS = 600
 PAUSED_MESSAGE = "This interview is paused. Continue it to carry on."
+# Neutral context a candidate's browser may record during an interview, for a recruiter to review. Sound is left out
+# because candidates are expected to speak. Events never change a score or end an interview.
+INTERVIEW_EVENT_TYPES = {
+    "monitoring_started", "checks_unavailable", "page_hidden", "page_visible", "window_blur", "copy_attempt", "large_paste",
+    "camera_ended", "no_face", "multiple_faces", "phone_visible", "book_visible", "laptop_visible", "screen_visible",
+}
+MAX_EVENTS_PER_INTERVIEW = 500
 VIDEO_DIR = Path(__file__).resolve().parents[1] / "uploads" / "interviews"
 VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -53,8 +60,16 @@ class AnswerInput(BaseModel):
     answer: str = Field(min_length=1, max_length=12000)
 
 
+class InterviewEventInput(BaseModel):
+    type: str = Field(min_length=1, max_length=40)
+    duration_seconds: int | None = Field(default=None, ge=1, le=3600)
+    # How long before this request the event began; events are sent in batches every few seconds.
+    seconds_ago: int = Field(default=0, ge=0, le=7200)
+
+
 class EventsInput(BaseModel):
-    events: list[str] = Field(max_length=50)
+    # A plain event name is still accepted for an event that is happening now.
+    events: list[str | InterviewEventInput] = Field(max_length=50)
 
 
 class ReviewInput(BaseModel):
@@ -133,6 +148,18 @@ def _elapsed(session: InterviewSession, now: datetime | None = None) -> float:
     return (now - session.started_at).total_seconds() - _pause_credit(session, now)
 
 
+def _monitoring_json(events: list[InterviewEvent]) -> dict:
+    counts: dict[str, int] = {}
+    for event in events:
+        counts[event.event_type] = counts.get(event.event_type, 0) + 1
+    return {
+        "events": [{"type": event.event_type, "duration_seconds": event.duration_seconds,
+                    "occurred_at": event.occurred_at.isoformat() + "Z"} for event in events],
+        "counts": counts,
+        "note": "Context recorded during the interview for human review. It is not evidence of misconduct and does not change the score.",
+    }
+
+
 def _json(session: InterviewSession, db: Session, *, detail: bool = False, admin_view: bool = False) -> dict:
     turns = db.query(InterviewTurn).filter_by(session_id=session.id).order_by(InterviewTurn.sequence).all()
     row = {
@@ -164,6 +191,7 @@ def _json(session: InterviewSession, db: Session, *, detail: bool = False, admin
                          for target in json.loads(session.context_json).get("coverage_targets", [])],
             "tab_events": [{"event_type": event.event_type, "occurred_at": event.occurred_at.isoformat() + "Z"}
                            for event in events] if admin_view else [],
+            "monitoring": _monitoring_json(events) if admin_view else None,
             "review_notes": (getattr(session, "review_notes", "") or "") if admin_view else "",
         })
     return row
@@ -509,11 +537,16 @@ def record_events(session_id: str, data: EventsInput, db: Session = Depends(get_
     if row.paused_at:
         # No question is on screen during a break (pauses happen only between questions), so leaving the tab is expected.
         return {"saved": False, "paused": True}
-    allowed = {"page_hidden", "page_visible", "camera_ended"}
     now = datetime.utcnow()
-    for name in data.events:
-        if name in allowed:
-            db.add(InterviewEvent(session_id=row.id, event_type=name, occurred_at=now))
+    stored = db.query(func.count(InterviewEvent.id)).filter_by(session_id=row.id).scalar() or 0
+    for item in data.events:
+        name, duration, seconds_ago = (item, None, 0) if isinstance(item, str) else (item.type, item.duration_seconds, item.seconds_ago)
+        if name not in INTERVIEW_EVENT_TYPES or stored >= MAX_EVENTS_PER_INTERVIEW:
+            continue
+        # A batch can arrive a little after its events happened, but never from before the interview began.
+        occurred = max(row.started_at or now, now - timedelta(seconds=seconds_ago))
+        db.add(InterviewEvent(session_id=row.id, event_type=name, duration_seconds=duration, occurred_at=occurred))
+        stored += 1
     db.commit()
     return {"saved": True}
 

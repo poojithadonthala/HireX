@@ -38,6 +38,30 @@ export function DecisionBadge({ app, placeholder = false }) {
   return <span className={`badge ${DECISION_TONE[app.decision] || 'amber'}`}>{app.decision_label || app.decision}</span>
 }
 
+/** Whether a live HR interview can still be joined: not cancelled, and its end time has not passed. */
+export const canJoinInterview = invite => Boolean(invite) && !invite.cancelled && new Date(invite.ends_at).getTime() >= Date.now()
+
+/** Opens the recruiter's Google Meet link in a new tab, for as long as the interview can be joined. */
+export function JoinMeetLink({ invite, jobTitle, short = false }) {
+  if (!canJoinInterview(invite)) return null
+  return <a className="hx-meet-link" href={invite.meeting_url} target="_blank" rel="noopener noreferrer"
+    aria-label={jobTitle ? `Join the HR interview for ${jobTitle} on Google Meet` : undefined}>
+    {short ? 'Join Meet' : 'Join on Google Meet'} <ExternalLink size={14} aria-hidden="true" />
+  </a>
+}
+
+/** The candidate's live HR interviews that can still be joined, soonest first. */
+export function LiveInterviewList({ applications }) {
+  const open = (applications || []).filter(app => canJoinInterview(app.hr_interview))
+    .sort((a, b) => new Date(a.hr_interview.starts_at) - new Date(b.hr_interview.starts_at))
+  if (!open.length) return null
+  return <section className="panel hx-live-interviews" aria-label="Live HR interviews">
+    <h2>Live HR interview{open.length === 1 ? '' : 's'}</h2>
+    <p className="muted">You meet the recruiter in Google Meet. It opens in a new tab.</p>
+    {open.map(app => <HrInterviewCard key={app.id} invite={app.hr_interview} title={app.job_title} />)}
+  </section>
+}
+
 /** The live HR interview invitation as the candidate (or recruiter) sees it. */
 export function HrInterviewCard({ invite, title = 'Live HR interview' }) {
   if (!invite) return null
@@ -50,9 +74,7 @@ export function HrInterviewCard({ invite, title = 'Live HR interview' }) {
     </div>
     <p><CalendarDays size={14} aria-hidden="true" /> {formatRange(invite.starts_at, invite.ends_at)}</p>
     {invite.note && <p className="hx-hr-note">{invite.note}</p>}
-    {!invite.cancelled && !ended && <a className="hx-meet-link" href={invite.meeting_url} target="_blank" rel="noopener noreferrer">
-      Join on Google Meet <ExternalLink size={14} aria-hidden="true" />
-    </a>}
+    <JoinMeetLink invite={invite} />
   </div>
 }
 

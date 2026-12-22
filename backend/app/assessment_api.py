@@ -703,7 +703,8 @@ def _apply_coding_results(results: list[tuple[AssessmentResponse, dict[str, Any]
 
 MONITORING_EVENT_TYPES = {
     "browser": {"monitoring_started", "page_hidden", "window_blur", "copy_attempt", "large_paste", "fullscreen_exit"},
-    "camera": {"no_face", "multiple_faces", "phone_visible", "sound_activity", "camera_stopped", "microphone_stopped", "monitoring_unavailable"},
+    "camera": {"no_face", "multiple_faces", "phone_visible", "book_visible", "laptop_visible", "screen_visible",
+               "sound_activity", "camera_stopped", "microphone_stopped", "monitoring_unavailable"},
 }
 MAX_EVENTS_PER_ATTEMPT = 500
 

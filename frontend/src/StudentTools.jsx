@@ -248,6 +248,47 @@ function Feedback({ evaluation }) {
   </div>
 }
 
+/** One expandable block per question with the student's own answer and its feedback. Used by practice and real interviews. */
+function AnswerReviews({ turns }) {
+  return turns.map(turn => <details key={turn.id} className="hx-answer-review">
+    <summary>Q{turn.sequence} · {turn.competency} · {turn.answer ? turn.evaluation?.score ?? 'not scored' : 'not answered'}</summary>
+    <p><b>{turn.question}</b></p>
+    <p className="hx-answer-text">{turn.answer || 'You did not answer this question.'}</p>
+    {turn.answer && !turn.evaluation && <p className="muted">There is no feedback for this answer. The answer itself is saved.</p>}
+    <Feedback evaluation={turn.evaluation} />
+  </details>)
+}
+
+/** The student's own view of a completed AI interview. Recruiter notes, the recording and context events are not part of it. */
+export function InterviewReport({ interview, onClose }) {
+  // Why the AI interviewer wanted a follow-up is meant for the recruiter, so it is left out here.
+  const turns = (interview.turns || []).map(turn => ({ ...turn, evaluation: turn.evaluation && { ...turn.evaluation, follow_up_needed: false } }))
+  const scores = turns.map(turn => turn.evaluation?.score).filter(Number.isFinite)
+  const average = scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) : null
+  const answered = turns.filter(turn => turn.answer).length
+  return <section className="panel interview-report" aria-label="Your interview report">
+    <div className="panel-head">
+      <div>
+        <p className="eyebrow">YOUR INTERVIEW REPORT</p>
+        <h2>{interview.job_title}</h2>
+        <p className="muted">{interview.interview_type === 'hr' ? 'HR' : 'Technical'} interview · {new Date(interview.completed_at || interview.scheduled_at).toLocaleString()}</p>
+      </div>
+      <button type="button" className="secondary" onClick={onClose}>Back to my interviews</button>
+    </div>
+    <div className="hx-practice-report">
+      <div className="hx-match-score">
+        <strong>{average ?? '—'}{average !== null && <small>/100</small>}</strong>
+        <div>
+          <b>{average === null ? 'No scored answers' : 'Average answer score'}</b>
+          <p className="muted">{answered} of {turns.length} question{turns.length === 1 ? '' : 's'} answered. This is AI feedback on your answers; the recruiter reviews the interview.</p>
+        </div>
+      </div>
+      <h3>Your answers</h3>
+      {turns.length ? <AnswerReviews turns={turns} /> : <p className="muted">No questions were asked in this interview.</p>}
+    </div>
+  </section>
+}
+
 function PracticeReport({ practice, onClose }) {
   const summary = practice.summary || {}
   return <div className="hx-practice-report">
@@ -271,12 +312,7 @@ function PracticeReport({ practice, onClose }) {
       <div><h3>Work on next</h3>{summary.improvements?.length ? <ul className="hx-tool-list">{summary.improvements.map(item => <li key={item}>{item}</li>)}</ul> : <p className="muted">None recorded.</p>}</div>
     </div>
     <h3>Your answers</h3>
-    {(practice.turns || []).filter(turn => turn.answer).map(turn => <details key={turn.id} className="hx-answer-review">
-      <summary>Q{turn.sequence} · {turn.competency} · {turn.evaluation?.score ?? 'not scored'}</summary>
-      <p><b>{turn.question}</b></p>
-      <p className="hx-answer-text">{turn.answer}</p>
-      <Feedback evaluation={turn.evaluation} />
-    </details>)}
+    <AnswerReviews turns={(practice.turns || []).filter(turn => turn.answer)} />
     <button type="button" className="secondary" onClick={onClose}>Back to practice</button>
   </div>
 }

@@ -66,7 +66,7 @@ Subjects/topics, question bank creation/edit/deactivation, text-document questio
 
 ### Student workflow
 
-Assigned/published exams and independent practice; attempt start/resume; persisted answer/mark-for-review/time tracking; timer; submission; answer key/explanation visibility based on release policy; per-topic/difficulty feedback and CSV history. Objective question scoring includes negative marks/tolerance behavior where configured; descriptive questions can remain pending manual review.
+Assigned/published exams and independent practice; attempt start/resume; persisted answer/mark-for-review/time tracking; timer; submission; answer key/explanation visibility based on release policy; per-topic/difficulty feedback and CSV history. New exams start with camera monitoring selected; the recruiter can choose browser events only or turn it off, and existing exams keep their setting. Objective question scoring includes negative marks/tolerance behavior where configured; descriptive questions can remain pending manual review.
 
 Question generation uses `OPENAI_API_KEY` and `HIREX_OPENAI_MODEL` (default model in source); generated questions are preview data until accepted. Without key generation is unavailable; existing question bank and exam flow remain local. **IMPLEMENTED**, with AI generation **PARTIALLY IMPLEMENTED** and provider-dependent.
 
@@ -77,7 +77,8 @@ Question generation uses `OPENAI_API_KEY` and `HIREX_OPENAI_MODEL` (default mode
 - Interview context snapshots role, job description, required/preferred skills, extracted resume text, ATS project/experience evidence and inferred coverage targets. PII-like email/phone substrings are stripped from resume context before provider submission.
 - LLM question generation and answer evaluation use a configurable chat-completions endpoint. Answer is committed before external evaluation. Interview stops requesting new topics at target duration but allows current response through the configured grace window.
 - Admin reviews questions, answers, evidence, score, confidence, supportive transcript-based improvement notes, human-review marker and recording; can save review notes/delete recording.
-- Page visibility/camera-ended events are stored as context. They do not establish cheating. Prompt rules explicitly prohibit inference of emotion, fear, shock, honesty, personality, intent, gaze, posture, accent, disability or use of another tab.
+- After an interview the student can open their own report: questions, their answers, and the AI score and feedback for each. Recruiter notes, the recording and context events are not shown to them.
+- During an interview the candidate's browser records context events for the recruiter to review: leaving the tab or window, copying question text (blocked), large pastes, the camera stopping, and no face, more than one face, a phone, book, laptop, TV or monitor in view. Face and object checks run on the candidate's device with the bundled MediaPipe models; only the event type, time and length are stored. Nothing is recorded during a pause, and sound is not checked because candidates speak. Events never change a score or end an interview, and they do not establish cheating. Prompt rules explicitly prohibit inference of emotion, fear, shock, honesty, personality, intent, gaze, posture, accent, disability or use of another tab.
 
 Status: scheduling/review flow **IMPLEMENTED**; provider-dependent generation/evaluation **PARTIALLY IMPLEMENTED**; camera/transcription/speech depend on browser permissions/support. No trained model is included. Emotion recognition or tab-cheating determination are **PLANNED / NOT IMPLEMENTED** and explicitly excluded from current prompts.
 

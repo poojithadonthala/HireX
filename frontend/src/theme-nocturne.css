@@ -2310,6 +2310,15 @@ html[data-theme="light"] .app .assessment-chip-field .assessment-checkbox-grid i
 }
 .app .hx-meet-link:hover { background: rgb(var(--nx-accent-rgb) / 28%); }
 .app .hx-meet-link:focus-visible { outline: 2px solid rgb(var(--nx-accent-rgb)); outline-offset: 2px; }
+.app .hx-decision-cell .hx-meet-link { padding: 5px 12px; white-space: nowrap; }
+.app .hx-live-interviews { padding: 20px 24px; }
+.app .hx-live-interviews h2 { margin: 0 0 4px; }
+.app .hx-live-interviews > .muted { margin: 0; }
+/* AI interview messages and the camera label, sized like the text around them */
+.app :is(.interview-live, .interview-module) > :is(.error, .success) { margin-bottom: 14px; font-size: 14px; line-height: 1.5; }
+.app .interview-module > :is(.error, .success) { margin-bottom: 0; }
+.app .interview-camera span { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.app .interview-context { margin: 18px 0; }
 
 .app .hx-decision-cell { display: grid; gap: 4px; justify-items: start; }
 .app .hx-decision-cell small { color: var(--nx-ink-soft); font-size: 11px; }
@@ -2535,7 +2544,9 @@ html[data-theme="light"] .app .assessment-chip-field .assessment-checkbox-grid i
 .app .hx-feedback h4 { margin: 6px 0 2px; font-size: 13px; color: var(--nx-ink); }
 .app .hx-feedback ul { margin: 0; padding-left: 18px; }
 .app .hx-answer-review { padding: 10px 12px; border: 1px solid var(--nx-line); border-radius: 12px; }
-.app .hx-answer-review summary { cursor: pointer; color: var(--nx-ink); }
+.app .hx-answer-review summary { cursor: pointer; color: var(--nx-ink); font-size: 15px; line-height: 1.5; }
+.app .hx-practice-report .hx-match-score b { font-size: 16px; }
+.app .interview-report > .hx-practice-report { margin-top: 18px; }
 .app .hx-answer-review summary:focus-visible { outline: 2px solid var(--nx-ice); outline-offset: 3px; }
 .app .hx-answer-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--nx-ink-soft); }
 .app .hx-practice-report > .secondary { justify-self: start; }
