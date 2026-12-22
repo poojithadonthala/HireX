@@ -2410,6 +2410,9 @@ html[data-theme="light"] .app .assessment-chip-field .assessment-checkbox-grid i
 .app .hx-monitor-preview.is-hidden { display: none; }
 .app .hx-monitor-preview video { width: 168px; height: 126px; object-fit: cover; border-radius: 10px; background: #000; transform: scaleX(-1); }
 .app .hx-monitor-preview figcaption { color: var(--nx-muted); font-size: 11px; line-height: 1.35; }
+.app .hx-monitor-left { grid-column: 1 / -1; margin: 0; padding: 8px 12px; border: 1px solid var(--nx-tint-info-edge); border-radius: 10px; background: var(--nx-tint-info); color: var(--nx-ink); font-size: 13px; }
+.app .hx-attempt-monitoring { display: grid; justify-items: start; gap: 6px; margin: 6px 0; }
+.app .hx-live-refresh { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .app .hx-monitoring-timeline { display: grid; gap: 8px; margin-top: 10px; }
 .app .hx-monitoring-counts { display: flex; flex-wrap: wrap; gap: 6px; }
 .app .hx-monitoring-events { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; max-height: 280px; overflow: auto; }

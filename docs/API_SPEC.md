@@ -99,7 +99,7 @@ The field constraints for profile and job request objects are defined in `main.p
 | `POST /attempts/{attempt_id}/submit` | Signed-in owner or admin | Submit and return graded/current attempt summary |
 | `GET /attempts` | Signed-in | Current user's attempt list |
 | `POST /attempts/{attempt_id}/questions/{exam_question_id}/grade` | Admin | Manually grade descriptive response |
-| `GET /admin/attempts` | Admin | Filtered attempt list (`exam_id`, `status`) |
+| `GET /admin/attempts` | Admin | Filtered attempt list (`exam_id`, `status`). Each row has `expires_at` and `monitoring`: `mode`, event `counts`, `away` (left and not back yet) and `last_event` |
 | `GET /admin/exams/{exam_id}/analytics` | Admin | Per-exam attempt, subject and question metrics |
 | `GET /reports/attempts.csv` | Admin | Assessment attempts CSV (optional exam filter) |
 | `GET /reports/my-attempts.csv` | Signed-in | Current user's attempt history CSV |

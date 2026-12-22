@@ -5,6 +5,8 @@
 const BATCH_SIZE = 20
 const QUEUE_LIMIT = 100
 const POINT_EVENT_GAP_MS = 10000
+// Every time someone leaves or comes back is recorded, however close together.
+const EVERY_TIME = new Set(['page_hidden', 'window_blur', 'page_visible'])
 const PASTE_THRESHOLD = 100
 const WINDOW_BLUR_MIN_MS = 2000
 const VISION_INTERVAL_MS = 1000
@@ -18,6 +20,7 @@ export const MONITORING_LABELS = {
   monitoring_started: 'Monitoring started',
   page_hidden: 'Left the test tab',
   window_blur: 'Test window lost focus',
+  page_visible: 'Returned to the test',
   copy_attempt: 'Copy or right-click on question text (blocked)',
   large_paste: 'Pasted a large block of text',
   fullscreen_exit: 'Left full screen',
@@ -36,7 +39,7 @@ export const MONITORING_LABELS = {
 export const INTERVIEW_LABELS = {
   ...MONITORING_LABELS,
   page_hidden: 'Left the interview tab',
-  page_visible: 'Returned to the interview tab',
+  page_visible: 'Returned to the interview',
   window_blur: 'Interview window lost focus',
   camera_ended: 'Camera stopped',
   checks_unavailable: 'Face and object checks could not load in this browser',
@@ -46,6 +49,9 @@ export const INTERVIEW_LABELS = {
 
 // Entries that explain the timeline but are not something to count.
 const CONTEXT_ONLY = new Set(['monitoring_started', 'page_visible', 'interview_paused', 'interview_resumed'])
+
+/** A test someone is taking right now: started, not submitted, and its time has not run out. */
+export const isLiveAttempt = (row, now = Date.now()) => row.status === 'in_progress' && (!row.expires_at || new Date(row.expires_at).getTime() > now)
 
 /** The event counts worth showing as a summary, in the order they first happened. */
 export const summaryCounts = counts => Object.entries(counts || {}).filter(([type]) => !CONTEXT_ONLY.has(type))
@@ -122,7 +128,7 @@ export function createEventQueue(send, { isFinal = () => false, now = () => Date
   return {
     record(type, { durationMs = null, startedAt = now() } = {}) {
       if (stopped || queue.length >= QUEUE_LIMIT) return
-      if (durationMs == null) {
+      if (durationMs == null && !EVERY_TIME.has(type)) {
         if (now() - (lastPoint[type] ?? -Infinity) < POINT_EVENT_GAP_MS) return
         lastPoint[type] = now()
       }
@@ -138,36 +144,55 @@ export function createEventQueue(send, { isFinal = () => false, now = () => Date
 /** Waits for the last events to be sent, but never holds up the person for more than a few seconds. */
 export const settleWithin = (promise, ms = SETTLE_LIMIT_MS) => Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms))])
 
+/** Records leaving at once, so it can be seen while the person is still away, then coming back with how long they were gone. */
+export function createAwayWatch(record, now = () => Date.now()) {
+  let since = null, type = null
+  return {
+    /** Returns true when this starts a new time away. Going from another window to another tab is one time away. */
+    leave(nextType, startedAt = now()) {
+      if (type === nextType || type === 'page_hidden') return false
+      const isNew = since == null
+      if (isNew) since = startedAt
+      type = nextType
+      record(nextType, { startedAt })
+      return isNew
+    },
+    back() {
+      if (since == null) return
+      record('page_visible', { startedAt: now(), durationMs: now() - since })
+      since = null; type = null
+    },
+  }
+}
+
 /**
  * Records leaving the page or window, copying from `[data-monitor-area]`, and large pastes into it.
- * Nothing is recorded while `isPaused()` is true. Returns `{ end, stop }`.
+ * Nothing is recorded while `isPaused()` is true. `ignoreFocus()` is true while a browser prompt has the focus.
+ * `onLeave` runs once for each time away. Returns `{ stop }`.
  */
-export function watchPage({ record, isPaused = () => false, onVisibility }) {
-  let hiddenAt = !isPaused() && document.visibilityState === 'hidden' ? Date.now() : null
-  let blurAt = null
+export function watchPage({ record, isPaused = () => false, ignoreFocus = () => false, onVisibility, onLeave }) {
+  const away = createAwayWatch(record)
+  let blurTimer = null
   const inArea = target => target instanceof Element && target.closest('[data-monitor-area]')
   const inAnswer = target => target instanceof Element && target.closest('input, textarea, select, [data-answer-area]')
-  const end = () => {
-    const now = Date.now()
-    if (hiddenAt) record('page_hidden', { startedAt: hiddenAt, durationMs: now - hiddenAt })
-    if (blurAt && now - blurAt >= WINDOW_BLUR_MIN_MS) record('window_blur', { startedAt: blurAt, durationMs: now - blurAt })
-    hiddenAt = null; blurAt = null
+  const leave = (type, startedAt) => { if (away.leave(type, startedAt)) onLeave?.() }
+  const blurred = () => {
+    // A tab switch is recorded as page_hidden; this is for focus staying on another window or app for a moment.
+    const startedAt = Date.now()
+    window.clearTimeout(blurTimer)
+    blurTimer = window.setTimeout(() => {
+      if (!isPaused() && !ignoreFocus() && document.visibilityState === 'visible' && !document.hasFocus()) leave('window_blur', startedAt)
+    }, WINDOW_BLUR_MIN_MS)
   }
   const visibilityChanged = () => {
     if (isPaused()) return
     const hidden = document.visibilityState === 'hidden'
-    if (hidden) { hiddenAt = Date.now(); blurAt = null }
-    else if (hiddenAt) { record('page_hidden', { startedAt: hiddenAt, durationMs: Date.now() - hiddenAt }); hiddenAt = null }
+    window.clearTimeout(blurTimer)
+    if (hidden) leave('page_hidden')
+    else { away.back(); if (!document.hasFocus()) blurred() }
     onVisibility?.(hidden)
   }
-  const blurred = () => {
-    // A tab switch is already recorded as page_hidden; only note focus moving to another window or app.
-    window.setTimeout(() => { if (!isPaused() && document.visibilityState === 'visible' && !document.hasFocus()) blurAt = Date.now() }, 0)
-  }
-  const focused = () => {
-    if (blurAt && Date.now() - blurAt >= WINDOW_BLUR_MIN_MS) record('window_blur', { startedAt: blurAt, durationMs: Date.now() - blurAt })
-    blurAt = null
-  }
+  const focused = () => { window.clearTimeout(blurTimer); if (document.visibilityState === 'visible') away.back() }
   const copied = event => {
     if (isPaused() || !inArea(event.target) || inAnswer(event.target)) return
     event.preventDefault()
@@ -184,10 +209,10 @@ export function watchPage({ record, isPaused = () => false, onVisibility }) {
   window.addEventListener('focus', focused)
   for (const name of copyEvents) document.addEventListener(name, copied)
   document.addEventListener('paste', pasted)
+  if (!isPaused() && document.visibilityState === 'hidden') leave('page_hidden')
   return {
-    end,
     stop() {
-      end()
+      window.clearTimeout(blurTimer)
       document.removeEventListener('visibilitychange', visibilityChanged)
       window.removeEventListener('blur', blurred)
       window.removeEventListener('focus', focused)

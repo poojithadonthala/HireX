@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from .assessment_models import (
@@ -702,7 +702,7 @@ def _apply_coding_results(results: list[tuple[AssessmentResponse, dict[str, Any]
 
 
 MONITORING_EVENT_TYPES = {
-    "browser": {"monitoring_started", "page_hidden", "window_blur", "copy_attempt", "large_paste", "fullscreen_exit"},
+    "browser": {"monitoring_started", "page_hidden", "page_visible", "window_blur", "copy_attempt", "large_paste", "fullscreen_exit"},
     "camera": {"no_face", "multiple_faces", "phone_visible", "book_visible", "laptop_visible", "screen_visible",
                "sound_activity", "camera_stopped", "microphone_stopped", "monitoring_unavailable"},
 }
@@ -720,6 +720,30 @@ def _monitoring_json(db: Session, attempt: AssessmentAttempt, exam: AssessmentEx
         "counts": counts,
         "note": "Context recorded during the test for human review. It is not evidence of misconduct and does not change the score.",
     }
+
+
+def _monitoring_summaries(db: Session, attempt_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Per attempt: event counts, the latest event, and whether the student left the test and has not come back yet."""
+    if not attempt_ids:
+        return {}
+    event = AssessmentAttemptEvent
+    rows = (db.query(event.attempt_id, event.event_type, func.count(event.id), func.max(event.occurred_at), func.max(event.id),
+                     # Leaving is stored without a length; older rows stored it on return, with one.
+                     func.max(case((event.duration_seconds.is_(None), event.id))))
+            .filter(event.attempt_id.in_(attempt_ids)).group_by(event.attempt_id, event.event_type).all())
+    found: dict[int, dict[str, Any]] = {}
+    for attempt_id, event_type, count, latest_at, latest_id, open_id in rows:
+        item = found.setdefault(attempt_id, {"counts": {}, "latest": None, "left": 0, "back": 0})
+        item["counts"][event_type] = count
+        if item["latest"] is None or (latest_at, latest_id) > item["latest"][:2]:
+            item["latest"] = (latest_at, latest_id, event_type)
+        if event_type in {"page_hidden", "window_blur"}:
+            item["left"] = max(item["left"], open_id or 0)
+        elif event_type == "page_visible":
+            item["back"] = latest_id
+    return {attempt_id: {"counts": item["counts"], "away": item["left"] > item["back"],
+                         "last_event": {"type": item["latest"][2], "occurred_at": _utc_iso(item["latest"][0])}}
+            for attempt_id, item in found.items()}
 
 
 def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin: bool = False) -> dict[str, Any]:
@@ -754,6 +778,7 @@ def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin:
         "result": {key: value for key, value in attempt_state.items() if not str(key).startswith("_")} if isinstance(attempt_state, dict) else {},
         "adaptive": {"total": int(adaptive_state.get("count") or 0), "delivered": len(mappings)} if exam.adaptive and isinstance(adaptive_state, dict) else None,
         "monitoring": _monitoring_json(db, attempt, exam) if (admin or attempt.status != "in_progress") else {"mode": _monitoring_mode(exam)},
+        **({"student_name": getattr(db.get(User, attempt.user_id), "name", "")} if admin else {}),
         "questions": [],
     }
     for mapping in mappings:
@@ -904,8 +929,11 @@ def _submit_attempt(db: Session, attempt: AssessmentAttempt, exam: AssessmentExa
     _calculate_attempt(db, attempt, exam)
     if not exam.is_practice:
         student = db.get(User, attempt.user_id)
+        counts = _monitoring_summaries(db, [attempt.id]).get(attempt.id, {}).get("counts", {})
+        left = counts.get("page_hidden", 0)
         notify(db, exam.created_by, "Assessment submitted",
-               f"{student.name if student else 'A student'} submitted “{exam.title}”.", "assessments")
+               f"{student.name if student else 'A student'} submitted “{exam.title}”."
+               + (f" Left the test tab {left} time{'' if left == 1 else 's'}; see the session context in Results & analytics." if left else ""), "assessments")
     db.commit()
     db.refresh(attempt)
 
@@ -1597,7 +1625,16 @@ def admin_attempts(exam_id: int | None = None, status: str | None = None, db: Se
     query = db.query(AssessmentAttempt).join(AssessmentExam, AssessmentExam.id == AssessmentAttempt.exam_id).filter(AssessmentExam.is_practice.is_(False))
     if exam_id: query = query.filter(AssessmentAttempt.exam_id == exam_id)
     if status: query = query.filter(AssessmentAttempt.status == status)
-    return [_attempt_summary(db, row, admin=True) for row in query.order_by(AssessmentAttempt.started_at.desc()).limit(1000).all()]
+    attempts = query.order_by(AssessmentAttempt.started_at.desc()).limit(1000).all()
+    recorded = _monitoring_summaries(db, [row.id for row in attempts])
+    empty = {"counts": {}, "away": False, "last_event": None}
+    result = []
+    for row in attempts:
+        exam = _exam_or_404(db, row.exam_id)
+        result.append({**_attempt_summary(db, row, admin=True),
+                       "expires_at": _utc_iso(row.started_at + timedelta(minutes=exam.duration_minutes)),
+                       "monitoring": {"mode": _monitoring_mode(exam), **recorded.get(row.id, empty)}})
+    return result
 
 
 @router.get("/admin/exams/{exam_id}/analytics")

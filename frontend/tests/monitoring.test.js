@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  INTERVIEW_LABELS, MONITORING_LABELS, WATCHED_OBJECTS, bestScores, createEpisode, createEventQueue, createObjectWatch,
-  formatDuration, settleWithin, summaryCounts,
+  INTERVIEW_LABELS, MONITORING_LABELS, WATCHED_OBJECTS, bestScores, createAwayWatch, createEpisode, createEventQueue, createObjectWatch,
+  formatDuration, isLiveAttempt, settleWithin, summaryCounts,
 } from '../src/monitoring.js'
 
 const rule = category => WATCHED_OBJECTS.find(item => item.category === category)
@@ -69,6 +69,46 @@ test('a failed batch is tried again, two flushes never send it twice, and a clos
   closed.record('large_paste')
   await closed.flush(); await closed.flush()
   assert.equal(calls, 1)
+})
+
+test('every tab switch is recorded, however close together', async () => {
+  const sent = []
+  const queue = createEventQueue(async events => { sent.push(...events.map(event => event.type)) }, { now: () => 1000 })
+  for (const type of ['page_hidden', 'page_visible', 'page_hidden', 'page_visible', 'page_hidden', 'window_blur']) queue.record(type)
+  await queue.flush()
+  assert.equal(sent.length, 6)
+  assert.equal(sent.filter(type => type === 'page_hidden').length, 3)
+})
+
+test('leaving is recorded at once, and coming back records how long it was', () => {
+  let time = 1000
+  const saved = []
+  const away = createAwayWatch((type, detail) => saved.push([type, detail]), () => time)
+  away.back()
+  assert.deepEqual(saved, [], 'coming back without leaving is nothing')
+  assert.equal(away.leave('page_hidden'), true)
+  assert.deepEqual(saved, [['page_hidden', { startedAt: 1000 }]])
+  assert.equal(away.leave('page_hidden'), false)
+  time = 6000
+  away.back(); away.back()
+  assert.deepEqual(saved.slice(1), [['page_visible', { startedAt: 6000, durationMs: 5000 }]])
+})
+
+test('going to another window and then another tab is one time away', () => {
+  let time = 0
+  const saved = []
+  const away = createAwayWatch((type, detail) => saved.push([type, detail.durationMs]), () => time)
+  assert.deepEqual([away.leave('window_blur'), away.leave('page_hidden'), away.leave('window_blur')], [true, false, false])
+  time = 9000
+  away.back()
+  assert.deepEqual(saved, [['window_blur', undefined], ['page_hidden', undefined], ['page_visible', 9000]])
+})
+
+test('only a started test with time left counts as live', () => {
+  const now = Date.parse('2026-12-22T06:00:00Z')
+  assert.equal(isLiveAttempt({ status: 'in_progress', expires_at: '2026-12-22T06:10:00Z' }, now), true)
+  assert.equal(isLiveAttempt({ status: 'in_progress', expires_at: '2026-12-22T05:59:00Z' }, now), false)
+  assert.equal(isLiveAttempt({ status: 'submitted', expires_at: '2026-12-22T06:10:00Z' }, now), false)
 })
 
 test('nothing is recorded after monitoring stops', async () => {
