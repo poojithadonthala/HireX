@@ -39,9 +39,9 @@ def llm_config(*, feature: str) -> dict:
         else:
             provider = "openai-compatible"
     if provider not in {"gemini", "groq", "openai-compatible", "openai"}:
-        raise HTTPException(503, f"{feature} provider is misconfigured. Set HIREX_LLM_PROVIDER to gemini, groq, or openai-compatible.")
+        raise HTTPException(503, f"The AI provider is not set up correctly on this server, so {feature} cannot run. Contact the administrator.")
     if not api_key:
-        raise HTTPException(503, f"{feature} is not configured. Set HIREX_LLM_API_KEY (Gemini or Groq) and HIREX_LLM_MODEL on the backend.")
+        raise HTTPException(503, f"The AI provider is not set up on this server yet, so {feature} cannot run. Contact the administrator.")
     if provider == "gemini":
         base = base or "https://generativelanguage.googleapis.com/v1beta"
         model = model or "gemini-1.5-flash"

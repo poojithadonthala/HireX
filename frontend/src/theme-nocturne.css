@@ -227,7 +227,7 @@ body::after {
 .app :is(.panel, .metric, .job-card, .score-card, .viz-card, .dashboard-chart-card, .action-card, .assessment-card,
   .table-panel, .profile-card, .password-card, .admin-filter-panel, .interview-provider-note, .assessment-bank-picker,
   .final-analysis-error, .student-signup-fields),
-.crop-dialog, .app-error > section {
+.crop-dialog {
   background: var(--nx-glass) !important;
   border: 1px solid var(--nx-line) !important;
   border-radius: var(--nx-radius) !important;
@@ -3026,3 +3026,77 @@ html[data-theme="light"] {
 /* these two need to beat general label and form-control colours */
 .app :is(button, label, a).primary.primary { color: #fff !important; }
 .app button.danger-button.danger-button { color: var(--nx-err-ink) !important; border-color: var(--nx-tint-bad-edge) !important; }
+
+/* ---------- Error, offline and maintenance pages (ErrorPage.jsx) ----------
+   The message sits on the page's own left edge, with the status number beside it. The number is set in the light
+   display serif and its first zero is a ring the HireX orbs travel in. */
+.hx-error {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 32px clamp(32px, 6vw, 96px);
+  width: 100%; max-width: 1080px; padding: clamp(28px, 7vh, 88px) 0;
+}
+.hx-error-body { grid-area: 1 / 1; min-width: 0; max-width: 540px; }
+.hx-error-mark {
+  grid-area: 1 / 2; display: flex; align-items: center; justify-content: center;
+  font-family: var(--nx-font-display); font-size: clamp(150px, 19vw, 280px); font-weight: 500; line-height: .8;
+  font-variant-numeric: lining-nums; letter-spacing: -.02em; color: var(--nx-ink); user-select: none;
+}
+.hx-error-zero {
+  position: relative; display: grid; place-items: center; flex: none; width: .62em; height: .62em; margin: 0 .05em;
+  border: 1px solid rgb(var(--nx-accent-rgb) / 45%); border-radius: 50%;
+}
+.hx-error-zero .orb-mark { --orb-size: .3em !important; }
+:is(.app, .app-error) .hx-error-mark > span { color: var(--nx-ink) !important; }
+.hx-error-mark.is-orbs { font-size: clamp(230px, 26vw, 380px); }
+.hx-error-mark.is-orbs .hx-error-zero { margin: 0; }
+.hx-error-mark.is-still .orb-mark { animation: none; opacity: .5; filter: grayscale(.7); }
+.hx-error-mark.is-still .hx-error-zero { border-style: dashed; }
+
+:is(.app, .app-error) .hx-error h1 { margin: 0 !important; font-size: clamp(34px, 3.6vw, 50px) !important; line-height: 1.08 !important; }
+.hx-error h1:focus { outline: none; }
+:is(.app, .app-error) .hx-error .hx-error-text { max-width: 46ch; margin: 14px 0 0 !important; color: var(--nx-ink-soft) !important; font-size: 17px !important; font-weight: 400 !important; line-height: 1.6 !important; text-wrap: pretty; }
+.hx-error-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.app-error .secondary { background: rgb(var(--nx-fg-rgb) / 5%) !important; border: 1px solid var(--nx-line-strong) !important; color: var(--nx-ink-2) !important; box-shadow: none !important; }
+.app-error .secondary:hover { background: rgb(var(--nx-fg-rgb) / 10%) !important; }
+.app-error :is(.primary, .secondary) svg { flex: none; width: 16px; height: 16px; }
+
+/* without the app's sidebar and header */
+.app-error { grid-template-rows: auto 1fr auto; place-items: stretch; min-height: 100vh; min-height: 100dvh; padding: 28px clamp(20px, 6vw, 88px); background: transparent; color: var(--nx-ink); }
+.app-error > * { width: 100%; max-width: 1080px; justify-self: center; }
+.app-error > .hx-error { align-self: center; }
+.hx-error-brand { display: flex; align-items: center; gap: 12px; font-family: var(--nx-font-display); font-size: 26px; font-weight: 500; color: var(--nx-ink); }
+.hx-error-brand > span > span { color: var(--nx-ice); }
+.hx-error-brand .brand-mark { flex: none; width: 34px !important; height: 34px !important; font-size: 18px !important; }
+.app-error .hx-error-foot { margin: 0 !important; font-size: 13px !important; font-weight: 400 !important; }
+.hx-maintenance { position: fixed; inset: 0; z-index: 1100; overflow: auto; background: var(--nx-bg); }
+.app-error-details, .app-error-details pre { color: var(--nx-ink-soft); }
+.app-error-details { margin-top: 28px; }
+
+/* the message arrives once, then only the orbs keep moving */
+.hx-error-body > * { animation: hx-error-in .5s cubic-bezier(.2, .7, .2, 1) backwards; }
+.hx-error-body > :nth-child(n + 3) { animation-delay: .06s; }
+.hx-error-actions { animation-delay: .12s !important; }
+.hx-error-mark { animation: hx-error-fade .8s ease-out backwards; }
+@keyframes hx-error-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes hx-error-fade { from { opacity: 0; } }
+
+@media (max-width: 900px) {
+  .hx-error { grid-template-columns: minmax(0, 1fr); gap: 28px; padding: 24px 0 40px; }
+  .hx-error-mark { grid-area: auto; justify-content: flex-start; font-size: clamp(120px, 34vw, 190px); }
+  .hx-error-body { grid-area: auto; }
+  .hx-error-mark.is-orbs { font-size: clamp(190px, 48vw, 260px); }
+}
+@media (max-width: 480px) {
+  .hx-error-actions > button { flex: 1 1 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hx-error-body > *, .hx-error-mark { animation: none; }
+}
+
+/* a list that did not load, and an error line with its own Try again */
+.app .hx-load-problem .secondary { margin-top: 14px; }
+.app .hx-error-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.app .server-down-notice .retry-button { margin-left: auto; }
+/* a problem never wears the green of a success message */
+.app .notice[role="alert"] { background: var(--nx-tint-bad) !important; border-color: var(--nx-tint-bad-edge) !important; color: var(--nx-err-ink) !important; }
+/* between phone and laptop widths the page name needs the room this caption takes */
+@media (max-width: 1000px) { .app .topbar :is(.status-dot, .workspace-caption) { display: none; } }

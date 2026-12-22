@@ -672,9 +672,6 @@ button.application-row.student-application-row:hover { background: #f8fbff; }
 .modal-backdrop { padding: 18px; }
 
 .app-error { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #f5f8fb; color: #172554; }
-.app-error section { max-width: 520px; padding: 32px; border: 1px solid #dbe3ef; border-radius: 18px; background: #fff; box-shadow: 0 18px 60px rgb(23 37 84 / 10%); }
-.app-error h1 { font-size: 30px; }
-.app-error p:not(.eyebrow) { color: #64748b; font-size: 16px; line-height: 1.6; }
 .app-error-details { margin: 18px 0; color: #475569; font-size: 13px; }
 .app-error-details summary { cursor: pointer; font-weight: 650; }
 .app-error-details pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-radius: 8px; background: #f1f5f9; font: 12px/1.5 ui-monospace, monospace; }

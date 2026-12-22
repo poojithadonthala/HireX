@@ -49,6 +49,30 @@ export function pageFromHash(role, hash) {
   if (!match) return null
   const [, slug, rawId] = match
   const id = rawId ? Number(rawId) : null
-  const entry = table(role).find(([, entrySlug, needsId]) => entrySlug === slug && Boolean(needsId) === Boolean(id))
+  if (id !== null && !Number.isSafeInteger(id)) return null
+  const entry = table(role).find(([, entrySlug, needsId]) => entrySlug === slug && Boolean(needsId) === (id !== null))
   return entry ? { page: entry[0], id } : null
+}
+
+/** True when the path itself is the app's start page. HireX pages live after '#', so any other path is a wrong address. */
+export function isHomePath(pathname, base = '/') {
+  return pathname === base || pathname === `${base}index.html` || `${pathname}/` === base
+}
+
+/**
+ * What an address asks for. `role` is null while nobody is signed in.
+ * { page, id } for a page this role can open, { problem: 'not-found' } or { problem: 'forbidden' } when it cannot be
+ * opened, and null when it names no page (the start page, or the '#google_code=…' that ends Google sign-in).
+ */
+export function readAddress(role, { pathname = '/', hash = '' } = {}, base = '/') {
+  if (!isHomePath(pathname, base)) return { problem: 'not-found' }
+  if (!/^#\/./.test(hash)) return null
+  const [own, other] = role === 'admin' ? ['admin', 'student'] : ['student', 'admin']
+  const target = pageFromHash(own, hash)
+  if (target) return target
+  const elsewhere = pageFromHash(other, hash)
+  if (!elsewhere) return { problem: 'not-found' }
+  if (!role) return elsewhere
+  // The two dashboards have different addresses; the other role's one just means "home".
+  return elsewhere.page === 'Dashboard' ? null : { problem: 'forbidden' }
 }
