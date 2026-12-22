@@ -57,4 +57,6 @@ class InterviewEvent(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     session_id: Mapped[str] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), index=True)
     event_type: Mapped[str] = mapped_column(String(40))
+    # How long the condition lasted, when it is one that lasts (for example a phone in view).
+    duration_seconds: Mapped[int] = mapped_column(Integer, nullable=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

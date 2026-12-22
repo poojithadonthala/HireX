@@ -507,6 +507,54 @@ class AssessmentUpgradeHttpTests(unittest.TestCase):
         self.assertEqual(self.client.post(f"{base}/questions/{self.eqid}/run-code", json={"language": "python", "source": "print(3)"}, headers=self.headers(self.admin)).status_code, 404)
         self.assertEqual(self.client.post(f"{base}/questions/{self.eqid}/check-code", headers=self.headers(self.student)).status_code, 403)
 
+    def send_events(self, *events):
+        response = self.client.post(f"/api/assessments/attempts/{self.attempt_id}/events", json={"events": list(events)}, headers=self.headers(self.student))
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def recruiter_row(self, query="?status=in_progress"):
+        rows = self.client.get(f"/api/assessments/admin/attempts{query}", headers=self.headers(self.admin)).json()
+        return next((row for row in rows if row["attempt_id"] == self.attempt_id), None)
+
+    def test_the_recruiter_sees_a_tab_switch_while_the_test_is_running(self):
+        before = self.recruiter_row()
+        self.assertEqual(before["monitoring"], {"mode": "browser", "counts": {}, "away": False, "last_event": None})
+        self.assertGreater(before["expires_at"], before["started_at"])
+
+        self.send_events({"type": "monitoring_started"}, {"type": "page_hidden"})
+        left = self.recruiter_row()["monitoring"]
+        self.assertEqual((left["counts"]["page_hidden"], left["away"], left["last_event"]["type"]), (1, True, "page_hidden"))
+        self.assertTrue(left["last_event"]["occurred_at"].endswith("Z"))
+
+        self.send_events({"type": "page_visible", "duration_seconds": 7})
+        back = self.recruiter_row()["monitoring"]
+        self.assertEqual((back["away"], back["last_event"]["type"]), (False, "page_visible"))
+        # Both arriving in one request, then leaving again.
+        self.send_events({"type": "page_hidden"}, {"type": "page_visible", "duration_seconds": 1})
+        self.assertFalse(self.recruiter_row()["monitoring"]["away"])
+        self.send_events({"type": "window_blur"}, {"type": "copy_attempt"})
+        again = self.recruiter_row()["monitoring"]
+        self.assertEqual((again["away"], again["last_event"]["type"], again["counts"]["page_hidden"]), (True, "copy_attempt", 2))
+
+    def test_an_opened_attempt_names_the_student_for_the_recruiter_only(self):
+        path = f"/api/assessments/attempts/{self.attempt_id}"
+        self.assertEqual(self.client.get(path, headers=self.headers(self.admin)).json()["student_name"], "Synthetic Student")
+        self.assertNotIn("student_name", self.client.get(path, headers=self.headers(self.student)).json())
+
+    def test_older_events_that_were_saved_on_return_do_not_look_like_being_away(self):
+        self.send_events({"type": "page_hidden", "duration_seconds": 12}, {"type": "window_blur", "duration_seconds": 4})
+        self.assertFalse(self.recruiter_row()["monitoring"]["away"])
+
+    def test_live_monitoring_is_for_recruiters_and_the_submit_notice_counts_tab_switches(self):
+        self.assertEqual(self.client.get("/api/assessments/admin/attempts", headers=self.headers(self.student)).status_code, 403)
+        self.send_events({"type": "page_hidden"}, {"type": "page_visible", "duration_seconds": 3}, {"type": "page_hidden"}, {"type": "page_visible", "duration_seconds": 2})
+        mine = self.client.get("/api/assessments/attempts", headers=self.headers(self.student)).json()
+        self.assertNotIn("monitoring", next(row for row in mine if row["attempt_id"] == self.attempt_id))
+        self.assertEqual(self.client.post(f"/api/assessments/attempts/{self.attempt_id}/submit", headers=self.headers(self.student)).status_code, 200)
+        notices = self.client.get("/api/notifications", headers=self.headers(self.admin)).json()["items"]
+        self.assertIn("Left the test tab 2 times", next(item for item in notices if item["title"] == "Assessment submitted")["body"])
+        self.assertIsNone(self.recruiter_row())
+        self.assertEqual(self.recruiter_row("")["monitoring"]["counts"]["page_hidden"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

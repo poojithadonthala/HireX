@@ -126,6 +126,10 @@ def _v10_account_suspension_and_interview_pause(conn: Connection) -> None:
     ])
 
 
+def _v11_interview_event_duration(conn: Connection) -> None:
+    _add_table_columns(conn, 'interview_events', [('duration_seconds', 'INTEGER')])
+
+
 MIGRATIONS = (
     Migration(1, 'core_tables', _v1_core_tables),
     Migration(2, 'profile_fields_and_indexes', _v2_profile_fields_and_indexes),
@@ -137,6 +141,7 @@ MIGRATIONS = (
     Migration(8, 'assessment_coding_adaptive_monitoring', _v8_assessment_coding_adaptive_monitoring),
     Migration(9, 'student_practice_interviews', _v9_student_practice_interviews),
     Migration(10, 'account_suspension_and_interview_pause', _v10_account_suspension_and_interview_pause),
+    Migration(11, 'interview_event_duration', _v11_interview_event_duration),
 )
 LATEST_VERSION = MIGRATIONS[-1].version
 

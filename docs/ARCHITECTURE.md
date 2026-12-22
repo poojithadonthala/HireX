@@ -70,7 +70,7 @@ No OCR, embedding service or cloud storage pipeline exists in the source inspect
 - Candidate joins during the scheduling window and must acknowledge video consent. Browser code uses camera, speech recognition/synthesis when supported and typed fallback; recording upload uses local file storage.
 - Question and evaluation provider calls are made from server-side `interview_service.py` through `urllib` to `{HIREX_LLM_BASE_URL}/chat/completions`. Key is `HIREX_LLM_API_KEY` or `OPENAI_API_KEY`; model is `HIREX_LLM_MODEL` (default configured in code). Transcript/resume context is included in provider request. Network/provider errors map to 502/503/504.
 - Submitted answer is committed before evaluation call, reducing risk of answer loss on provider failure. Provider-generated evaluation is stored as JSON in turn record.
-- Visibility/camera events persist as events and appear in recruiter review; no actual detector determines whether another tab was used. The prompt prohibits biometric/emotion/trustworthiness inference.
+- Page, clipboard and camera context events persist with their time and length and appear in recruiter review. Test events are sent as they happen; the recruiter's live view polls `GET /api/assessments/admin/attempts` (there is no push channel). Face and object detection runs in the candidate's browser (`frontend/src/monitoring.js`, shared by tests and interviews); no detector determines whether another tab was used to find answers. The prompt prohibits biometric/emotion/trustworthiness inference.
 
 This is an integration wrapper, not an included trained model. Provider availability, retention, data-processing terms and compatibility are external/unverified.
 
