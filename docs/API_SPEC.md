@@ -94,14 +94,14 @@ The field constraints for profile and job request objects are defined in `main.p
 | `GET /mine` | Signed-in | Current user's available assessments and attempts |
 | `POST /practice` | Signed-in | Create/start independent practice attempt from requested selection; dictionary request |
 | `POST /exams/{exam_id}/start` | Signed-in | Start eligible exam or return existing permitted attempt |
-| `GET /attempts/{attempt_id}` | Signed-in owner/admin | Attempt details; correct answers withheld until release/eligibility |
+| `GET /attempts/{attempt_id}` | Signed-in owner/admin | Attempt details; correct answers withheld until release/eligibility. `result.passed` is true/false only for a marked test with a passing mark above 0, otherwise null. `time_taken_seconds` is never more than the test allowed |
 | `PUT /attempts/{attempt_id}/questions/{exam_question_id}` | Signed-in student who owns attempt | Save answer, review flag and time spent; deadline can auto-submit and return 409 |
 | `POST /attempts/{attempt_id}/submit` | Signed-in owner or admin | Submit and return graded/current attempt summary |
 | `GET /attempts` | Signed-in | Current user's attempt list |
 | `POST /attempts/{attempt_id}/questions/{exam_question_id}/grade` | Admin | Manually grade descriptive response |
 | `GET /admin/attempts` | Admin | Filtered attempt list (`exam_id`, `status`). Each row has `expires_at` and `monitoring`: `mode`, event `counts`, `away` (left and not back yet) and `last_event` |
-| `GET /admin/exams/{exam_id}/analytics` | Admin | Per-exam attempt, subject and question metrics |
-| `GET /reports/attempts.csv` | Admin | Assessment attempts CSV (optional exam filter) |
+| `GET /admin/exams/{exam_id}/analytics` | Admin | Per-exam attempt, subject and question metrics. With no passing mark (0), `passed` and `failed` are 0 and `pass_percentage` is null |
+| `GET /reports/attempts.csv` | Admin | Assessment attempts CSV (optional exam filter); Pass/fail is empty while there is no result |
 | `GET /reports/my-attempts.csv` | Signed-in | Current user's attempt history CSV |
 
 Assessment handlers commonly use 400 for invalid workflow requests, 403 for unauthorized/non-owned attempts, 404 missing records and 409 for invalid state transitions; exact checks are endpoint-specific. Full route code is authoritative where this summary omits detailed generated JSON fields.
@@ -128,13 +128,13 @@ Assessment handlers commonly use 400 for invalid workflow requests, 403 for unau
 | `PUT /{session_id}/schedule` | Admin | `RescheduleInput`; move a session that has not started to a new time, length and grace; the student is notified. 404 missing, 409 not `scheduled`, closed application or overlapping session, 422 start in the past |
 | `GET /` | Signed-in | Admin list all sessions; students list their own, max 250 |
 | `GET /analytics` | Admin | Aggregate session/answer score, review, type, department and competency values (latest 1000 sessions) |
-| `GET /{session_id}` | Signed-in owner/admin | Session summary; full detail for admin and completed student session |
+| `GET /{session_id}` | Signed-in owner/admin | Session summary; full detail for admin and completed student session. The student's copy leaves out the AI's notes for the recruiter: each turn's `rationale`, and `confidence`, `follow_up_needed`, `follow_up_reason` and `human_review` in its evaluation |
 | `POST /{session_id}/start` | Student owner | Start only within 15 min before/after schedule and with video consent; 409 outside window/state |
 | `POST /{session_id}/resume` | Student owner | Retrieve in-progress consented session |
 | `POST /{session_id}/question` | Student owner | Fetch current unanswered question or generate next; provider dependency; 409 invalid/finished state, 503 unconfigured provider, 502/504 provider errors |
-| `POST /{session_id}/answer` | Student owner | Save answer first, then provider evaluation; response contains saved flag and evaluation; prior response is immutable |
+| `POST /{session_id}/answer` | Student owner | Save answer first, then provider evaluation; response contains saved flag and the candidate's feedback (`score`, `evidence`, `strengths`, `improvements`); prior response is immutable |
 | `POST /{session_id}/events` | Student owner | Store allowed context events. Each item is an event name, or `{type, duration_seconds?, seconds_ago?}`; at most 50 per request and 500 per interview. Unknown types are ignored; nothing is stored while the interview is paused. The recruiter's interview detail returns them as `monitoring` |
-| `POST /{session_id}/complete` | Student owner | Complete after current answer is finished or grace window passed |
+| `POST /{session_id}/complete` | Student owner | Complete after current answer is finished or grace window passed; returns the student's own detail, as in `GET /{session_id}` |
 | `POST /{session_id}/recording` | Candidate in active session | Multipart WebM/MP4 upload, max 300 MB; 400 empty, 413 too large, 415 unsupported type |
 | `GET /{session_id}/recording` | Admin | Stream recording, private/no-store; 404 absent/unavailable |
 | `DELETE /{session_id}/recording` | Admin | Delete local recording and clear path |

@@ -53,13 +53,14 @@ export function scoreBands(scores) {
   })
 }
 
-/** Finished tests by result. A test still waiting for the recruiter's marks has no result yet, so it is not a fail. */
+/** Finished tests by result. A test waiting for the recruiter's marks, or one without a passing mark, is neither a pass nor a fail. */
 export function assessmentOutcomes(attempts) {
   const finished = attempts.filter(row => row.status === 'submitted' || row.status === 'pending_review')
   return {
     passed: finished.filter(row => row.passed === true).length,
     failed: finished.filter(row => row.passed === false).length,
-    awaiting: finished.filter(row => row.passed == null).length,
+    awaiting: finished.filter(row => row.passed == null && row.status === 'pending_review').length,
+    noPassMark: finished.filter(row => row.passed == null && row.status === 'submitted').length,
   }
 }
 

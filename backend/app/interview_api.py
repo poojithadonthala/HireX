@@ -160,6 +160,17 @@ def _monitoring_json(events: list[InterviewEvent]) -> dict:
     }
 
 
+# The feedback a candidate may read. The rest of an evaluation (confidence, follow-up and review flags) is a note for the recruiter.
+CANDIDATE_FEEDBACK_FIELDS = ("score", "evidence", "strengths", "improvements")
+
+
+def _evaluation_json(turn: InterviewTurn, *, admin_view: bool) -> dict | None:
+    evaluation = json.loads(turn.evaluation_json) if turn.evaluation_json else None
+    if admin_view or not isinstance(evaluation, dict):
+        return evaluation
+    return {key: evaluation[key] for key in CANDIDATE_FEEDBACK_FIELDS if key in evaluation}
+
+
 def _json(session: InterviewSession, db: Session, *, detail: bool = False, admin_view: bool = False) -> dict:
     turns = db.query(InterviewTurn).filter_by(session_id=session.id).order_by(InterviewTurn.sequence).all()
     row = {
@@ -182,10 +193,10 @@ def _json(session: InterviewSession, db: Session, *, detail: bool = False, admin
         covered = json.loads(turns[-1].coverage_json) if turns and turns[-1].coverage_json else []
         row.update({
             "turns": [{"id": turn.id, "sequence": turn.sequence, "question": turn.question,
-                       "competency": turn.competency, "rationale": turn.rationale,
+                       "competency": turn.competency, **({"rationale": turn.rationale} if admin_view else {}),
                        "coverage": json.loads(turn.coverage_json) if turn.coverage_json else [],
                        "response_id": turn.response_id, "answer": turn.answer,
-                       "evaluation": json.loads(turn.evaluation_json) if turn.evaluation_json else None}
+                       "evaluation": _evaluation_json(turn, admin_view=admin_view)}
                       for turn in turns],
             "coverage": [{**target, "covered": any(target["name"].casefold() == str(item).strip().casefold() for item in covered if str(item).strip())}
                          for target in json.loads(session.context_json).get("coverage_targets", [])],
@@ -526,7 +537,8 @@ def answer(session_id: str, data: AnswerInput, db: Session = Depends(get_db), us
         result = evaluate_answer(context, row.interview_type, turn.question, turn.competency, turn.answer)
         turn.evaluation_json = json.dumps(result, ensure_ascii=False)
         db.commit()
-    return {"question_id": turn.id, "response_id": turn.response_id, "saved": True, "evaluation": json.loads(turn.evaluation_json)}
+    return {"question_id": turn.id, "response_id": turn.response_id, "saved": True,
+            "evaluation": _evaluation_json(turn, admin_view=False)}
 
 
 @router.post("/{session_id}/events")

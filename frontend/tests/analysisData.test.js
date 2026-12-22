@@ -51,8 +51,12 @@ test('a test awaiting review is not counted as a fail, and an unfinished one is 
     { status: 'pending_review', passed: null },
     { status: 'in_progress', passed: null },
   ]
-  assert.deepEqual(assessmentOutcomes(attempts), { passed: 1, failed: 1, awaiting: 1 })
-  assert.deepEqual(assessmentOutcomes([]), { passed: 0, failed: 0, awaiting: 0 })
+  assert.deepEqual(assessmentOutcomes(attempts), { passed: 1, failed: 1, awaiting: 1, noPassMark: 0 })
+  assert.deepEqual(assessmentOutcomes([]), { passed: 0, failed: 0, awaiting: 0, noPassMark: 0 })
+})
+
+test('a finished test without a passing mark is neither a pass, a fail nor awaiting review', () => {
+  assert.deepEqual(assessmentOutcomes([{ status: 'submitted', passed: null }]), { passed: 0, failed: 0, awaiting: 0, noPassMark: 1 })
 })
 
 test('a test shows no percentage until it is finished', () => {

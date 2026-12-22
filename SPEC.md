@@ -70,6 +70,8 @@ Assigned/published exams and independent practice; attempt start/resume; persist
 
 Question generation uses `OPENAI_API_KEY` and `HIREX_OPENAI_MODEL` (default model in source); generated questions are preview data until accepted. Without key generation is unavailable; existing question bank and exam flow remain local. **IMPLEMENTED**, with AI generation **PARTIALLY IMPLEMENTED** and provider-dependent.
 
+- A passing mark of 0 means the test has none: it is then reported as neither passed nor failed. Time used is capped at the time the test allowed, because an attempt left open is only closed when it is next opened.
+
 ## 8. AI interviews
 
 - Admin schedules technical or HR sessions against an application that has an uploaded resume. Duration 10–120 minutes; grace/finishing window 0–10 minutes; duplicate candidate schedule overlap is rejected.
@@ -77,7 +79,7 @@ Question generation uses `OPENAI_API_KEY` and `HIREX_OPENAI_MODEL` (default mode
 - Interview context snapshots role, job description, required/preferred skills, extracted resume text, ATS project/experience evidence and inferred coverage targets. PII-like email/phone substrings are stripped from resume context before provider submission.
 - LLM question generation and answer evaluation use a configurable chat-completions endpoint. Answer is committed before external evaluation. Interview stops requesting new topics at target duration but allows current response through the configured grace window.
 - Admin reviews questions, answers, evidence, score, confidence, supportive transcript-based improvement notes, human-review marker and recording; can save review notes/delete recording.
-- After an interview the student can open their own report: questions, their answers, and the AI score and feedback for each. Recruiter notes, the recording and context events are not shown to them.
+- After an interview the student can open their own report: questions, their answers, and the AI score and feedback for each. Recruiter notes, the recording and context events are not shown to them, and the API does not send them the AI's notes for the recruiter (why a question was asked, confidence, follow-up and human-review flags).
 - During an interview the candidate's browser records context events for the recruiter to review: leaving the tab or window, copying question text (blocked), large pastes, the camera stopping, and no face, more than one face, a phone, book, laptop, TV or monitor in view. Face and object checks run on the candidate's device with the bundled MediaPipe models; only the event type, time and length are stored. Nothing is recorded during a pause, and sound is not checked because candidates speak. Events never change a score or end an interview, and they do not establish cheating. Prompt rules explicitly prohibit inference of emotion, fear, shock, honesty, personality, intent, gaze, posture, accent, disability or use of another tab.
 
 Status: scheduling/review flow **IMPLEMENTED**; provider-dependent generation/evaluation **PARTIALLY IMPLEMENTED**; camera/transcription/speech depend on browser permissions/support. No trained model is included. Emotion recognition or tab-cheating determination are **PLANNED / NOT IMPLEMENTED** and explicitly excluded from current prompts.

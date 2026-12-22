@@ -746,6 +746,31 @@ def _monitoring_summaries(db: Session, attempt_ids: list[int]) -> dict[int, dict
             for attempt_id, item in found.items()}
 
 
+def _passed(attempt: AssessmentAttempt, exam: AssessmentExam) -> bool | None:
+    """No result while marks are pending, or when the test has no passing mark (0 means none was set)."""
+    if attempt.status != "submitted" or not exam.passing_marks:
+        return None
+    return attempt.score >= exam.passing_marks
+
+
+def _time_used(seconds: float, attempt: AssessmentAttempt, exam: AssessmentExam) -> int:
+    """Never more than the test allowed: an attempt left open is only closed when someone next opens it, maybe days later."""
+    closes = attempt.started_at + timedelta(minutes=exam.duration_minutes)
+    if exam.ends_at:
+        closes = min(closes, exam.ends_at)
+    return max(0, int(min(seconds or 0, (closes - attempt.started_at).total_seconds())))
+
+
+def _result_json(state: Any, attempt: AssessmentAttempt, exam: AssessmentExam) -> dict[str, Any]:
+    """The saved result without internal keys. Results saved before these rules get today's pass result and time."""
+    result = {key: value for key, value in state.items() if not str(key).startswith("_")} if isinstance(state, dict) else {}
+    if "passed" in result:
+        result["passed"] = _passed(attempt, exam)
+    if "time_taken_seconds" in result:
+        result["time_taken_seconds"] = _time_used(result["time_taken_seconds"], attempt, exam)
+    return result
+
+
 def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin: bool = False) -> dict[str, Any]:
     exam = _exam_or_404(db, attempt.exam_id)
     if not admin and user.id != attempt.user_id:
@@ -773,9 +798,9 @@ def _attempt_json(db: Session, attempt: AssessmentAttempt, user: User, *, admin:
         "correct_count": attempt.correct_count,
         "incorrect_count": attempt.incorrect_count,
         "unanswered_count": attempt.unanswered_count,
-        "time_taken_seconds": attempt.time_taken_seconds,
+        "time_taken_seconds": _time_used(attempt.time_taken_seconds, attempt, exam),
         "answers_released": allowed,
-        "result": {key: value for key, value in attempt_state.items() if not str(key).startswith("_")} if isinstance(attempt_state, dict) else {},
+        "result": _result_json(attempt_state, attempt, exam),
         "adaptive": {"total": int(adaptive_state.get("count") or 0), "delivered": len(mappings)} if exam.adaptive and isinstance(adaptive_state, dict) else None,
         "monitoring": _monitoring_json(db, attempt, exam) if (admin or attempt.status != "in_progress") else {"mode": _monitoring_mode(exam)},
         **({"student_name": getattr(db.get(User, attempt.user_id), "name", "")} if admin else {}),
@@ -876,7 +901,8 @@ def _calculate_attempt(db: Session, attempt: AssessmentAttempt, exam: Assessment
     attempt.max_marks = round(max_marks, 2)
     attempt.percentage = round(score / max_marks * 100, 2) if max_marks else 0
     attempt.correct_count, attempt.incorrect_count, attempt.unanswered_count = correct, incorrect, unanswered
-    attempt.time_taken_seconds = max(0, int(((attempt.submitted_at or _now()) - attempt.started_at).total_seconds()))
+    attempt.time_taken_seconds = _time_used(((attempt.submitted_at or _now()) - attempt.started_at).total_seconds(), attempt, exam)
+    attempt.status = "pending_review" if pending_manual else "submitted"
     def pack(bucket: dict[str, dict[str, float]]) -> list[dict[str, Any]]:
         return [
             {"name": name, **{key: round(value, 2) if key in {"score", "max_marks"} else int(value) for key, value in values.items()}, "percentage": round(values["score"] / values["max_marks"] * 100, 1) if values["max_marks"] else 0}
@@ -903,14 +929,13 @@ def _calculate_attempt(db: Session, attempt: AssessmentAttempt, exam: Assessment
         "strengths": strengths,
         "weak_topics": weak_topics,
         "recommendations": recommendations,
-        "passed": attempt.score >= exam.passing_marks,
+        "passed": _passed(attempt, exam),
         "manual_review_pending": pending_manual,
         "difficulty_path": [str(item.get("difficulty") or "") for item in (adaptive_state or {}).get("path", [])] if exam.adaptive else [],
         "_variant_snapshots": chosen_snapshots,
         "_question_order": question_order,
         **({"_adaptive": adaptive_state} if adaptive_state else {}),
     }
-    attempt.status = "pending_review" if pending_manual else "submitted"
     attempt.result_json = json.dumps(result)
 
 
@@ -988,8 +1013,8 @@ def _attempt_summary(db: Session, attempt: AssessmentAttempt, *, admin: bool = F
         "score": attempt.score,
         "max_marks": attempt.max_marks,
         "percentage": attempt.percentage,
-        "time_taken_seconds": attempt.time_taken_seconds,
-        "passed": attempt.score >= exam.passing_marks if attempt.status == "submitted" else None,
+        "time_taken_seconds": _time_used(attempt.time_taken_seconds, attempt, exam),
+        "passed": _passed(attempt, exam),
         "is_practice": exam.is_practice,
     }
     if admin and user:
@@ -1644,6 +1669,7 @@ def exam_analytics(exam_id: int, db: Session = Depends(get_db), user: User = Dep
     attempts = db.query(AssessmentAttempt).filter_by(exam_id=exam.id).all()
     completed = [row for row in attempts if row.status in {"submitted", "pending_review"}]
     scores = [row.percentage for row in completed]
+    outcomes = [outcome for outcome in (_passed(row, exam) for row in completed) if outcome is not None]
     question_stats = []
     for mapping in _exam_questions(db, exam.id):
         snapshot = decode(mapping.snapshot_json, {})
@@ -1677,12 +1703,12 @@ def exam_analytics(exam_id: int, db: Session = Depends(get_db), user: User = Dep
         "started": len(attempts), "completed": len(completed),
         "incomplete": sum(1 for attempt in attempts if attempt.status == "in_progress"),
         "pending_review": sum(1 for attempt in attempts if attempt.status == "pending_review"),
-        "passed": sum(1 for attempt in completed if attempt.status == "submitted" and attempt.score >= exam.passing_marks),
-        "failed": sum(1 for attempt in completed if attempt.status == "submitted" and attempt.score < exam.passing_marks),
+        "passed": outcomes.count(True),
+        "failed": outcomes.count(False),
         "average_percentage": round(sum(scores) / len(scores), 1) if scores else None,
         "highest_percentage": max(scores) if scores else None,
         "lowest_percentage": min(scores) if scores else None,
-        "pass_percentage": round(sum(1 for attempt in completed if attempt.status == "submitted" and attempt.score >= exam.passing_marks) / sum(1 for attempt in completed if attempt.status == "submitted") * 100, 1) if any(attempt.status == "submitted" for attempt in completed) else None,
+        "pass_percentage": round(outcomes.count(True) / len(outcomes) * 100, 1) if outcomes else None,
         "subject_averages": [{"subject": name, "average_percentage": round(value["total"] / value["count"], 1)} for name, value in sorted(averages.items())],
         "question_stats": question_stats,
         "attempts": [_attempt_summary(db, attempt, admin=True) for attempt in completed],
@@ -1698,7 +1724,7 @@ def download_assessment_report(exam_id: int, db: Session = Depends(get_db), user
     _write_csv_row(writer, ["Student", "Email", "Register number", "Attempt date", "Status", "Score", "Maximum marks", "Percentage", "Time seconds", "Pass/fail"])
     for attempt in attempts:
         student = db.get(User, attempt.user_id)
-        _write_csv_row(writer, [student.name if student else "", student.email if student else "", student.register_number if student else "", attempt.started_at.isoformat(), attempt.status, attempt.score, attempt.max_marks, attempt.percentage, attempt.time_taken_seconds, "Pass" if attempt.score >= exam.passing_marks else "Fail"])
+        _write_csv_row(writer, [student.name if student else "", student.email if student else "", student.register_number if student else "", attempt.started_at.isoformat(), attempt.status, attempt.score, attempt.max_marks, attempt.percentage, _time_used(attempt.time_taken_seconds, attempt, exam), {True: "Pass", False: "Fail", None: ""}[_passed(attempt, exam)]])
     stream.seek(0)
     return StreamingResponse(iter([stream.getvalue()]), media_type="text/csv", headers={"Content-Disposition": f"attachment; filename=hirex-assessment-{exam_id}-results.csv"})
 
@@ -1710,6 +1736,6 @@ def download_my_assessment_report(db: Session = Depends(get_db), user: User = De
     _write_csv_row(writer, ["Assessment", "Attempt date", "Status", "Score", "Maximum marks", "Percentage", "Time seconds"])
     for attempt in db.query(AssessmentAttempt).filter_by(user_id=user.id).order_by(AssessmentAttempt.started_at).all():
         exam = _exam_or_404(db, attempt.exam_id)
-        _write_csv_row(writer, [exam.title, attempt.started_at.isoformat(), attempt.status, attempt.score, attempt.max_marks, attempt.percentage, attempt.time_taken_seconds])
+        _write_csv_row(writer, [exam.title, attempt.started_at.isoformat(), attempt.status, attempt.score, attempt.max_marks, attempt.percentage, _time_used(attempt.time_taken_seconds, attempt, exam)])
     stream.seek(0)
     return StreamingResponse(iter([stream.getvalue()]), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=hirex-my-assessments.csv"})

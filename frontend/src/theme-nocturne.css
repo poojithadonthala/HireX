@@ -2660,10 +2660,46 @@ html[data-theme="light"] .app .assessment-chip-field .assessment-checkbox-grid i
 /* title over date, pushing the status and score to the right (the candidate page's history row has a plain div here) */
 .app .application-row > div:first-child:not(.job-symbol) { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .app .application-row > b:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* ATS report and candidate profile: spans and bold text follow the size of the row they sit in */
+.app :is(.report-page-content, .candidate-app-tabs, .report-overview-facts, .overview-stats, .viz-bar-row, .skill-result, .skill-score-row, .skill-group,
+  .capability-item, .requirement-legend, .requirement-note, .project-evidence, .project-evidence-head, .education-row, .education-reason, .education-note,
+  .correction-meta, .signal-card ul, .evidence-matrix td, .disclosure-count, .analysis-line) { font-size: 14px !important; }
+.app .report-page-content :where(p, li, span:not(.badge, .eyebrow)) { font-size: inherit !important; }
+.app :is(.candidate-app-tabs, .report-overview-facts, .overview-stats, .viz-bar-row, .skill-result, .skill-group, .capability-item, .requirement-legend,
+  .education-row, .project-evidence-head) :is(b, strong, span:not(.badge)) { font-size: inherit !important; }
+.app .candidate-app-tabs > b { font-size: 16px !important; }
+.app .skill-group > div b { font-size: 22px !important; }
+.app .analysis-disclosure summary { font-size: 15px !important; }
+.app .analysis-disclosure summary::after { font-size: 20px; }
+.app .report-page-heading > span { font-size: 12px !important; letter-spacing: .12em; }
+.app .report-page-controls > span { font-size: 14px !important; }
+/* messages across the top of a page, including "HireX cannot reach its server" */
+.app :is(.notice, .success-notice, .error, .assessment-alert, .server-down-notice) { font-size: 14px !important; line-height: 1.5; }
+/* test results: big numbers stay a clear step above their labels */
+.app .assessment-score { flex: none; white-space: nowrap; }
+.app .assessment-score span { font-size: 17px !important; }
+.app .assessment-metrics b { font-size: 26px !important; line-height: 1.2; }
+.app .assessment-breakdown > :is(span, div), .app .assessment-breakdown > div span { font-size: 14px !important; }
+.app .assessment-breakdown b { font-size: 15px !important; }
+/* notes, labels and answer previews in tests, interviews and resume feedback */
+.app .interview-module { font-size: 14px !important; }
+.app :is(.assessment-answer-preview, .assessment-feedback, .assessment-recommendation, .assessment-caveat, .assessment-instructions,
+  .assessment-card legend, .assessment-grade-form > b, .interview-policy, .interview-consent, .interview-turn-title, .application-skill-chips,
+  .correction-item p, .project-metrics) { font-size: 14px !important; }
+.app :is(.assessment-answer-preview, .correction-item p, .application-skill-chips) :is(b, i) { font-size: inherit !important; }
+.app .correction-template code { font-size: 13px; }
+.app .assessment-save-state { font-size: 12px; }
+/* the report's title card was still pale blue in the dark theme, with near-white text on it */
+.app .report-gradient .page-title {
+  background: radial-gradient(80% 140% at 0% 0%, var(--nx-tint-info), transparent 70%), var(--nx-tile) !important;
+  border-color: var(--nx-tint-info-edge) !important;
+}
+.app .report-gradient .page-title h1 { color: var(--nx-ink) !important; }
 /* letter icons and initials sit inside their boxes */
 .app .job-symbol { font-size: 17px !important; }
 .app .job-symbol.large-symbol { font-size: 21px !important; }
 .app .person .avatar { font-size: 15px !important; }
+.app .top-right .avatar { font-size: 17px !important; }
 /* chart labels and the student roles counter */
 .app .qual-chart strong { font-size: 22px !important; }
 .app .qual-chart span { font-size: 12px !important; }

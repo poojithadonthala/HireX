@@ -1,4 +1,9 @@
+import asyncio
+import csv
+import io
+import json
 import unittest
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from fastapi import HTTPException
@@ -14,6 +19,7 @@ from app.assessment_api import (
     create_exam,
     create_practice,
     create_question,
+    download_assessment_report,
     exam_analytics,
     get_attempt,
     publish_exam,
@@ -22,7 +28,7 @@ from app.assessment_api import (
     start_exam,
     submit_attempt,
 )
-from app.assessment_models import AssessmentExam, AssessmentQuestion, AssessmentSubject, AssessmentTopic
+from app.assessment_models import AssessmentAttempt, AssessmentExam, AssessmentQuestion, AssessmentSubject, AssessmentTopic
 from app.database import Base, User
 
 
@@ -53,10 +59,10 @@ class AssessmentModuleTests(unittest.TestCase):
             correct_answer=answer, explanation=explanation, concept="Core concepts", marks=2, negative_marks=0.5,
         ), self.db, self.admin)
 
-    def create_exam(self, question_id, release="immediate", attempts=1):
+    def create_exam(self, question_id, release="immediate", attempts=1, passing_marks=1, ends_at=None):
         return create_exam(ExamInput(
             title="Technical Fundamentals", assessment_type="technical", duration_minutes=30,
-            passing_marks=1, attempt_limit=attempts, answer_release=release,
+            passing_marks=passing_marks, attempt_limit=attempts, answer_release=release, ends_at=ends_at,
             audience="all", question_ids=[question_id],
         ), self.db, self.admin)
 
@@ -143,6 +149,88 @@ class AssessmentModuleTests(unittest.TestCase):
         self.assertEqual(report["completed"], 1)
         self.assertEqual(report["passed"], 1)
         self.assertEqual(report["question_stats"][0]["correct"], 1)
+
+    def finish(self, exam, answer, student=None):
+        student = student or self.student
+        attempt = start_exam(exam["id"], self.db, student)
+        save_answer(attempt["id"], attempt["questions"][0]["exam_question_id"], AnswerInput(answer=answer), self.db, student)
+        return submit_attempt(attempt["id"], self.db, student)
+
+    def test_a_test_without_a_passing_mark_is_neither_passed_nor_failed(self):
+        exam = self.create_exam(self.create_question()["id"], passing_marks=0)
+        publish_exam(exam["id"], self.db, self.admin)
+        result = self.finish(exam, "B")
+        self.assertEqual((result["score"], result["result"]["passed"]), (0, None))
+        report = exam_analytics(exam["id"], self.db, self.admin)
+        self.assertEqual((report["completed"], report["passed"], report["failed"], report["pass_percentage"]), (1, 0, 0, None))
+        self.assertIsNone(report["attempts"][0]["passed"])
+
+    def test_a_passing_mark_still_decides_pass_and_fail(self):
+        exam = self.create_exam(self.create_question()["id"], passing_marks=2)
+        publish_exam(exam["id"], self.db, self.admin)
+        self.assertIs(self.finish(exam, "A")["result"]["passed"], True)
+        self.assertIs(self.finish(exam, "B", self.other_student)["result"]["passed"], False)
+        report = exam_analytics(exam["id"], self.db, self.admin)
+        self.assertEqual((report["passed"], report["failed"], report["pass_percentage"]), (1, 1, 50.0))
+
+    def test_an_attempt_closed_late_counts_only_the_time_the_test_allowed(self):
+        exam = self.create_exam(self.create_question()["id"])
+        publish_exam(exam["id"], self.db, self.admin)
+        attempt = start_exam(exam["id"], self.db, self.student)
+        row = self.db.get(AssessmentAttempt, attempt["id"])
+        row.started_at = datetime.utcnow() - timedelta(minutes=1358)
+        self.db.commit()
+        late = get_attempt(attempt["id"], self.db, self.student)
+        self.assertEqual((late["status"], late["time_taken_seconds"], late["result"]["time_taken_seconds"]), ("submitted", 1800, 1800))
+
+    def test_the_closing_time_limits_the_time_used_too(self):
+        exam = self.create_exam(self.create_question()["id"], ends_at=(datetime.utcnow() + timedelta(hours=1)).isoformat())
+        publish_exam(exam["id"], self.db, self.admin)
+        attempt = start_exam(exam["id"], self.db, self.student)
+        started = datetime.utcnow() - timedelta(minutes=50)
+        self.db.get(AssessmentAttempt, attempt["id"]).started_at = started
+        self.db.get(AssessmentExam, exam["id"]).ends_at = started + timedelta(minutes=10)
+        self.db.commit()
+        self.assertEqual(get_attempt(attempt["id"], self.db, self.student)["time_taken_seconds"], 600)
+
+    def test_a_normal_attempt_keeps_its_real_time(self):
+        exam = self.create_exam(self.create_question()["id"])
+        publish_exam(exam["id"], self.db, self.admin)
+        attempt = start_exam(exam["id"], self.db, self.student)
+        self.db.get(AssessmentAttempt, attempt["id"]).started_at = datetime.utcnow() - timedelta(minutes=12)
+        self.db.commit()
+        self.assertAlmostEqual(submit_attempt(attempt["id"], self.db, self.student)["time_taken_seconds"], 720, delta=5)
+
+    def test_results_saved_with_the_old_rules_are_corrected_when_shown(self):
+        exam = self.create_exam(self.create_question()["id"], passing_marks=0)
+        publish_exam(exam["id"], self.db, self.admin)
+        attempt = self.finish(exam, "B")
+        row = self.db.get(AssessmentAttempt, attempt["id"])
+        saved = json.loads(row.result_json) | {"passed": True, "time_taken_seconds": 81480}
+        row.time_taken_seconds, row.result_json = 81480, json.dumps(saved)
+        self.db.commit()
+        for viewer in (self.student, self.admin):
+            shown = get_attempt(attempt["id"], self.db, viewer)
+            self.assertEqual((shown["time_taken_seconds"], shown["result"]["time_taken_seconds"], shown["result"]["passed"]), (1800, 1800, None))
+            self.assertFalse([key for key in shown["result"] if key.startswith("_")])
+        self.assertEqual(exam_analytics(exam["id"], self.db, self.admin)["attempts"][0]["time_taken_seconds"], 1800)
+        self.db.refresh(row)
+        self.assertEqual(row.time_taken_seconds, 81480)
+
+    def test_the_results_file_leaves_pass_or_fail_empty_when_there_is_no_result(self):
+        for passing_marks, expected in ((0, ""), (2, "Fail")):
+            exam = self.create_exam(self.create_question(prompt=f"Synthetic question for mark {passing_marks}?")["id"], passing_marks=passing_marks)
+            publish_exam(exam["id"], self.db, self.admin)
+            self.finish(exam, "B")
+            start_exam(exam["id"], self.db, self.other_student)
+            rows = list(csv.reader(io.StringIO(self.read(download_assessment_report(exam["id"], self.db, self.admin)))))
+            self.assertEqual({row[4]: row[-1] for row in rows[1:]}, {"submitted": expected, "in_progress": ""})
+
+    @staticmethod
+    def read(response):
+        async def collect():
+            return "".join([part if isinstance(part, str) else part.decode() async for part in response.body_iterator])
+        return asyncio.run(collect())
 
     def test_practice_exam_is_separate_from_official_assessments(self):
         self.create_question()
